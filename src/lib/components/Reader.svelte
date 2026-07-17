@@ -43,9 +43,27 @@
       : [],
   );
   let bodyHtml = $derived(article?.contentHtml || article?.summary || "");
+
+  let pane: HTMLElement | undefined = $state();
+  let scrolledArticleId: number | null = null;
+
+  /**
+   * Start each article at the top. Without this the pane keeps the previous
+   * article's offset, so opening a short story after a long one can land you
+   * in the middle of it — or past its end, on a blank screen.
+   */
+  $effect(() => {
+    const id = article?.id ?? null;
+    // Reading `article` at all makes the whole object a dependency, so this
+    // effect also re-runs when a star or read toggle replaces it. Only an
+    // actual change of article may throw away where the reader is scrolled to.
+    if (id === scrolledArticleId) return;
+    scrolledArticleId = id;
+    pane?.scrollTo({ top: 0, behavior: "instant" });
+  });
 </script>
 
-<article class="reader scroll">
+<article class="reader scroll" bind:this={pane} data-reader-scroll>
   {#if loading}
     <div class="placeholder">loading…</div>
   {:else if !article}

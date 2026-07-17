@@ -13,10 +13,12 @@ Built with **Rust + Tauri 2** and **Svelte 5**.
 - **RSS 0.9x/1.0/2.0, Atom and JSON Feed**, normalized on ingest.
 - **Feed autodiscovery** — paste `lobste.rs` and it finds the feed.
 - **Star**, **save for later**, and read/unread with live unread counts.
-- **Search** across article titles and feed names.
+- **Search** across article titles and feed names, and an `--unread` filter.
 - **OPML import/export** for moving in and out.
 - **Background sync** every 15 minutes, with conditional GETs so unchanged
-  feeds cost one 304.
+  feeds cost one 304, and backoff for feeds that keep failing.
+- **Bounded storage** — read articles older than 90 days are pruned at launch.
+  Starred and saved ones are kept forever.
 - Feed HTML is **sanitized in Rust before it is stored**, so no third-party
   script ever reaches the webview.
 
@@ -25,12 +27,15 @@ Built with **Rust + Tauri 2** and **Svelte 5**.
 | Key | Action |
 |---|---|
 | `j` / `k` (or `↓` / `↑`) | next / previous article |
-| `g` / `G` | first / last article |
+| `gg` / `G` | first / last article |
 | `enter` | open in the reader |
+| `space` / `shift+space` | page the reader down / up |
 | `o` | open the original in your browser |
 | `s` | star |
-| `m` | mark read / unread |
 | `d` | save for later |
+| `m` | mark read / unread |
+| `M` | mark everything in the current list read |
+| `u` | show unread only |
 | `r` | refresh all feeds |
 | `a` | add a feed |
 | `/` | search |

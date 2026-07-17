@@ -314,7 +314,17 @@ mod tests {
         let db = Db::open_in_memory().unwrap();
         db.with(|conn| {
             seed(conn)?;
-            let list = repo::list_articles(conn, Filter::All, None, 9, 0)?;
+            let list = repo::list_articles(
+                conn,
+                repo::ListQuery {
+                    filter: Filter::All,
+                    search: None,
+                    unread_only: false,
+                    keep_id: None,
+                },
+                9,
+                0,
+            )?;
             let titles: Vec<_> = list.iter().map(|a| a.title.as_str()).collect();
             let expected: Vec<_> = HEADLINE.iter().map(|h| h.1).collect();
             assert_eq!(titles, expected);

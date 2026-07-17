@@ -34,14 +34,48 @@ pub async fn list_articles(
     state: State<'_, AppState>,
     filter: Filter,
     search: Option<String>,
+    unread_only: bool,
+    keep_id: Option<i64>,
     limit: i64,
     offset: i64,
 ) -> Result<Vec<ArticleListItem>> {
     let limit = limit.clamp(1, MAX_LIMIT);
     let offset = offset.max(0);
-    state
-        .db
-        .with(|conn| repo::list_articles(conn, filter, search.as_deref(), limit, offset))
+    state.db.with(|conn| {
+        repo::list_articles(
+            conn,
+            repo::ListQuery {
+                filter,
+                search: search.as_deref(),
+                unread_only,
+                keep_id,
+            },
+            limit,
+            offset,
+        )
+    })
+}
+
+/// Total articles matching the current list, for the status bar's `x of N`.
+#[tauri::command]
+pub async fn count_articles(
+    state: State<'_, AppState>,
+    filter: Filter,
+    search: Option<String>,
+    unread_only: bool,
+    keep_id: Option<i64>,
+) -> Result<i64> {
+    state.db.with(|conn| {
+        repo::count_articles(
+            conn,
+            repo::ListQuery {
+                filter,
+                search: search.as_deref(),
+                unread_only,
+                keep_id,
+            },
+        )
+    })
 }
 
 #[tauri::command]
@@ -124,12 +158,14 @@ pub async fn add_feed(
 
 /// Kicks off a full refresh. Returns as soon as the sync starts — progress
 /// arrives on the `sync:*` events, so the UI is never blocked on the network.
+///
+/// This is always the user asking, so it overrides per-feed backoff.
 #[tauri::command]
 pub async fn refresh_all(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<()> {
     let db = state.db.clone();
     let guard = state.sync_guard.clone();
     tauri::async_runtime::spawn(async move {
-        sync::refresh_all(app, db, guard).await;
+        sync::refresh_all(app, db, guard, true).await;
     });
     Ok(())
 }

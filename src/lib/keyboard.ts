@@ -16,6 +16,24 @@ function isTextEntry(target: EventTarget | null): boolean {
 }
 
 /**
+ * Pages the reader pane.
+ *
+ * j/k own list navigation, so without this the one thing the app exists for —
+ * reading — is the only thing that needs the mouse.
+ *
+ * The element is found by attribute rather than passed in: both layouts render
+ * their own reader, and threading a ref through the store to satisfy one
+ * keybinding costs more than this lookup does.
+ */
+function pageReader(fraction: number): boolean {
+  const reader = document.querySelector<HTMLElement>("[data-reader-scroll]");
+  if (!reader) return false;
+  // Overlap slightly so the line you stopped on is still on screen.
+  reader.scrollBy({ top: reader.clientHeight * fraction * 0.9, behavior: "instant" });
+  return true;
+}
+
+/**
  * Installs the key map. Returns a teardown function.
  */
 export function installKeyboard(store: AppStore): () => void {
@@ -79,9 +97,27 @@ export function installKeyboard(store: AppStore): () => void {
         void store.toggleRead();
         break;
 
+      case "M":
+        // Shifted: destructive-ish and scoped to the whole list, so it should
+        // not sit one fumbled keystroke away from `m`.
+        event.preventDefault();
+        void store.markAllRead();
+        break;
+
       case "d":
         event.preventDefault();
         void store.toggleSaved();
+        break;
+
+      case "u":
+        event.preventDefault();
+        store.toggleUnreadOnly();
+        break;
+
+      case " ":
+        // Space pages the reader, shift+space pages back — the convention
+        // every browser and pager already trained everyone on.
+        if (pageReader(event.shiftKey ? -1 : 1)) event.preventDefault();
         break;
 
       case "r":
@@ -112,8 +148,9 @@ export function installKeyboard(store: AppStore): () => void {
         break;
 
       case "g":
-        // Vim's `gg` is a chord; a bare `g` jumping to the top is close enough
-        // for a list this shallow and avoids a chord state machine.
+        // Bare `g` goes to the top, which makes vim's `gg` work for free: the
+        // second press re-selects the same row. A chord state machine would buy
+        // no behaviour, only the ability to reject a lone `g`.
         event.preventDefault();
         if (store.articles.length) void store.select(store.articles[0].id);
         break;
@@ -129,16 +166,19 @@ export function installKeyboard(store: AppStore): () => void {
   return () => window.removeEventListener("keydown", handle);
 }
 
-/** The bindings, for the `?` overlay and the status bar legend. */
+/** Every binding, for the `?` overlay. The status bar shows a subset. */
 export const KEYMAP: Array<{ key: string; label: string }> = [
   { key: "j / ↓", label: "next article" },
   { key: "k / ↑", label: "previous article" },
-  { key: "g / G", label: "first / last article" },
+  { key: "gg / G", label: "first / last article" },
   { key: "enter", label: "open in reader" },
+  { key: "space", label: "page down (shift: up)" },
   { key: "o", label: "open in browser" },
   { key: "s", label: "star" },
-  { key: "m", label: "mark read / unread" },
   { key: "d", label: "save for later" },
+  { key: "m", label: "mark read / unread" },
+  { key: "M", label: "mark everything in the list read" },
+  { key: "u", label: "show unread only" },
   { key: "r", label: "refresh feeds" },
   { key: "a", label: "add feed" },
   { key: "/", label: "search" },

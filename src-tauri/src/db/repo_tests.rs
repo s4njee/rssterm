@@ -1,7 +1,7 @@
 //! Repository tests. Each builds a small in-memory database rather than using
 //! the design seed, so the expectations stay readable.
 
-use super::repo::{self, IncomingArticle};
+use super::repo::{self, IncomingArticle, ListQuery};
 use crate::db::Db;
 use crate::models::Filter;
 
@@ -82,8 +82,18 @@ fn fixture() -> Db {
     db
 }
 
+/// The common case: showing read and unread alike.
+fn query(filter: Filter, search: Option<&str>) -> ListQuery<'_> {
+    ListQuery {
+        filter,
+        search,
+        unread_only: false,
+        keep_id: None,
+    }
+}
+
 fn titles(db: &Db, filter: Filter, search: Option<&str>) -> Vec<String> {
-    db.with(|conn| repo::list_articles(conn, filter, search, 100, 0))
+    db.with(|conn| repo::list_articles(conn, query(filter, search), 100, 0))
         .unwrap()
         .into_iter()
         .map(|a| a.title)
@@ -180,7 +190,9 @@ fn unread_counts_are_aggregated_per_feed_and_folder() {
 fn toggling_returns_the_new_value_and_round_trips() {
     let db = fixture();
     let id = db
-        .with(|conn| Ok(repo::list_articles(conn, Filter::All, Some("container"), 1, 0)?[0].id))
+        .with(|conn| {
+            Ok(repo::list_articles(conn, query(Filter::All, Some("container")), 1, 0)?[0].id)
+        })
         .unwrap();
 
     db.with(|conn| {
@@ -220,7 +232,9 @@ fn mark_filter_read_only_touches_matching_unread_articles() {
 fn get_article_includes_feed_and_folder_context() {
     let db = fixture();
     let id = db
-        .with(|conn| Ok(repo::list_articles(conn, Filter::All, Some("container"), 1, 0)?[0].id))
+        .with(|conn| {
+            Ok(repo::list_articles(conn, query(Filter::All, Some("container")), 1, 0)?[0].id)
+        })
         .unwrap();
     let article = db.with(|conn| repo::get_article(conn, id)).unwrap();
 
@@ -236,7 +250,9 @@ fn get_article_includes_feed_and_folder_context() {
 fn get_article_works_for_a_feed_with_no_folder() {
     let db = fixture();
     let id = db
-        .with(|conn| Ok(repo::list_articles(conn, Filter::All, Some("no folder"), 1, 0)?[0].id))
+        .with(|conn| {
+            Ok(repo::list_articles(conn, query(Filter::All, Some("no folder")), 1, 0)?[0].id)
+        })
         .unwrap();
     let article = db.with(|conn| repo::get_article(conn, id)).unwrap();
     assert_eq!(article.folder_name, None);
@@ -295,7 +311,9 @@ fn upsert_refreshes_content_without_resetting_read_or_starred_state() {
     // "micro" is already read and saved; star it too, then re-sync an edited
     // version of the same entry.
     let id = db
-        .with(|conn| Ok(repo::list_articles(conn, Filter::All, Some("microservices"), 1, 0)?[0].id))
+        .with(|conn| {
+            Ok(repo::list_articles(conn, query(Filter::All, Some("microservices")), 1, 0)?[0].id)
+        })
         .unwrap();
     db.with(|conn| repo::toggle_star(conn, id)).unwrap();
 
@@ -335,7 +353,7 @@ fn upsert_refreshes_content_without_resetting_read_or_starred_state() {
 fn pagination_pages_without_gaps_or_repeats() {
     let db = fixture();
     let page = |limit, offset| {
-        db.with(|conn| repo::list_articles(conn, Filter::All, None, limit, offset))
+        db.with(|conn| repo::list_articles(conn, query(Filter::All, None), limit, offset))
             .unwrap()
             .into_iter()
             .map(|a| a.id)
@@ -397,6 +415,223 @@ fn creating_a_folder_that_exists_returns_the_existing_one() {
         })
         .unwrap();
     assert_eq!(first, second, "folder names are matched case-insensitively");
+}
+
+#[test]
+fn unread_only_hides_read_articles_and_composes_with_everything() {
+    let db = fixture();
+    let unread = |filter, search| {
+        db.with(|conn| {
+            repo::list_articles(
+                conn,
+                ListQuery {
+                    filter,
+                    search,
+                    unread_only: true,
+                    keep_id: None,
+                },
+                100,
+                0,
+            )
+        })
+        .unwrap()
+        .into_iter()
+        .map(|a| a.title)
+        .collect::<Vec<_>>()
+    };
+
+    // "micro" is the only read article in the fixture.
+    assert_eq!(unread(Filter::All, None).len(), 3);
+    assert!(!unread(Filter::All, None)
+        .iter()
+        .any(|t| t.contains("microservices")));
+
+    // Composes with search...
+    assert_eq!(unread(Filter::All, Some("microservices")).len(), 0);
+    assert_eq!(unread(Filter::All, Some("rust")).len(), 1);
+
+    // ...and with a filter. The saved article is read, so unread-only empties it.
+    assert_eq!(unread(Filter::Saved, None).len(), 0);
+    assert_eq!(unread(Filter::Starred, None).len(), 1);
+}
+
+#[test]
+fn unread_only_still_shows_the_article_being_read() {
+    let db = fixture();
+    // "micro" is read, so unread-only hides it...
+    let micro = db
+        .with(|conn| {
+            Ok(repo::list_articles(conn, query(Filter::All, Some("microservices")), 1, 0)?[0].id)
+        })
+        .unwrap();
+
+    let with_keep = |keep_id| {
+        db.with(|conn| {
+            repo::list_articles(
+                conn,
+                ListQuery {
+                    filter: Filter::All,
+                    search: None,
+                    unread_only: true,
+                    keep_id,
+                },
+                100,
+                0,
+            )
+        })
+        .unwrap()
+        .into_iter()
+        .map(|a| a.id)
+        .collect::<Vec<_>>()
+    };
+
+    assert!(
+        !with_keep(None).contains(&micro),
+        "read articles are hidden"
+    );
+    // ...unless it is the one open in the reader, which must not vanish.
+    assert!(with_keep(Some(micro)).contains(&micro));
+
+    // Keeping one article must not drag in any other read article.
+    assert_eq!(with_keep(Some(micro)).len(), with_keep(None).len() + 1);
+}
+
+#[test]
+fn count_matches_the_rows_the_same_query_returns() {
+    let db = fixture();
+    // The status bar's N is only useful if it agrees with the list, including
+    // when the list is paged down to a single row.
+    for (filter, search, unread_only) in [
+        (Filter::All, None, false),
+        (Filter::All, None, true),
+        (Filter::All, Some("hacker"), false),
+        (Filter::Starred, None, false),
+        (Filter::Saved, None, true),
+    ] {
+        let q = ListQuery {
+            filter,
+            search,
+            unread_only,
+            keep_id: None,
+        };
+        let rows = db
+            .with(|conn| repo::list_articles(conn, q, 100, 0))
+            .unwrap();
+        let count = db.with(|conn| repo::count_articles(conn, q)).unwrap();
+        assert_eq!(
+            count,
+            rows.len() as i64,
+            "{filter:?} search={search:?} unread={unread_only}"
+        );
+
+        // A count must not shrink just because the page did.
+        let one = db.with(|conn| repo::list_articles(conn, q, 1, 0)).unwrap();
+        if !rows.is_empty() {
+            assert_eq!(one.len(), 1);
+            assert_eq!(
+                db.with(|conn| repo::count_articles(conn, q)).unwrap(),
+                count
+            );
+        }
+    }
+}
+
+#[test]
+fn prune_deletes_only_old_read_articles() {
+    let db = fixture();
+    let day = 24 * 3600;
+    let old = repo::now() - 100 * day;
+
+    // Age every article well past the retention window. Their flags decide.
+    db.with(|conn| {
+        conn.execute("UPDATE articles SET published_at = ?1", [old])?;
+        Ok(())
+    })
+    .unwrap();
+
+    // Fixture flags: rust-sync unread+starred, micro read+saved,
+    // container unread, loose unread.
+    let pruned = db.with(|conn| repo::prune_articles(conn, 90)).unwrap();
+    assert_eq!(pruned, 0, "read+saved is exempt, and the rest are unread");
+
+    // Make the starred article read: still exempt, because it is starred.
+    let starred = db
+        .with(|conn| Ok(repo::list_articles(conn, query(Filter::Starred, None), 1, 0)?[0].id))
+        .unwrap();
+    db.with(|conn| repo::set_read(conn, &[starred], true))
+        .unwrap();
+    assert_eq!(db.with(|conn| repo::prune_articles(conn, 90)).unwrap(), 0);
+
+    // A plain read article with no flags is the only thing prune may take.
+    let plain = db
+        .with(|conn| {
+            Ok(repo::list_articles(conn, query(Filter::All, Some("container")), 1, 0)?[0].id)
+        })
+        .unwrap();
+    db.with(|conn| repo::set_read(conn, &[plain], true))
+        .unwrap();
+    assert_eq!(db.with(|conn| repo::prune_articles(conn, 90)).unwrap(), 1);
+    assert!(!titles(&db, Filter::All, None)
+        .iter()
+        .any(|t| t.contains("Container")));
+}
+
+#[test]
+fn prune_keeps_articles_inside_the_retention_window() {
+    let db = fixture();
+    db.with(|conn| {
+        // Read, unflagged, but recent.
+        conn.execute(
+            "UPDATE articles SET published_at = ?1, is_read = 1, is_starred = 0, is_saved = 0",
+            [repo::now() - 3600],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+
+    assert_eq!(db.with(|conn| repo::prune_articles(conn, 90)).unwrap(), 0);
+    assert_eq!(titles(&db, Filter::All, None).len(), 4);
+}
+
+#[test]
+fn a_failing_feed_accrues_failures_and_a_success_clears_them() {
+    let db = fixture();
+    let id = db.with(repo::list_feeds).unwrap()[0].id;
+
+    db.with(|conn| repo::mark_feed_error(conn, id, "boom"))
+        .unwrap();
+    db.with(|conn| repo::mark_feed_error(conn, id, "boom again"))
+        .unwrap();
+
+    let candidate = |db: &Db| {
+        db.with(repo::feed_sync_candidates)
+            .unwrap()
+            .into_iter()
+            .find(|c| c.id == id)
+            .unwrap()
+    };
+    let after_failures = candidate(&db);
+    assert_eq!(after_failures.consecutive_failures, 2);
+    assert!(
+        after_failures.last_attempt_at.is_some(),
+        "backoff is measured from the attempt"
+    );
+
+    // The feed's content is no fresher for having failed.
+    let feed = db.with(|conn| repo::get_feed(conn, id)).unwrap();
+    assert_eq!(feed.last_synced_at, None);
+    assert_eq!(feed.last_error.as_deref(), Some("boom again"));
+
+    db.with(|conn| repo::mark_feed_synced(conn, id, None, None))
+        .unwrap();
+    assert_eq!(
+        candidate(&db).consecutive_failures,
+        0,
+        "one success wipes the slate"
+    );
+    let feed = db.with(|conn| repo::get_feed(conn, id)).unwrap();
+    assert!(feed.last_synced_at.is_some());
+    assert_eq!(feed.last_error, None);
 }
 
 #[test]

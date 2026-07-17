@@ -46,12 +46,36 @@ export const listFeeds = () => invoke<Feed[]>("list_feeds");
 
 export const unreadSummary = () => invoke<UnreadSummary>("unread_summary");
 
-export const listArticles = (filter: Filter, search: string, limit: number, offset: number) =>
+/** `keepId` pins one article into the results even under `unreadOnly`. */
+export const listArticles = (
+  filter: Filter,
+  search: string,
+  unreadOnly: boolean,
+  keepId: number | null,
+  limit: number,
+  offset: number,
+) =>
   invoke<ArticleListItem[]>("list_articles", {
     filter,
     search: search.trim() || null,
+    unreadOnly,
+    keepId,
     limit,
     offset,
+  });
+
+/** Total rows matching the same query, for the status bar's `x of N`. */
+export const countArticles = (
+  filter: Filter,
+  search: string,
+  unreadOnly: boolean,
+  keepId: number | null,
+) =>
+  invoke<number>("count_articles", {
+    filter,
+    search: search.trim() || null,
+    unreadOnly,
+    keepId,
   });
 
 export const getArticle = (id: number) => invoke<ArticleFull>("get_article", { id });
@@ -94,6 +118,7 @@ export const deleteFolder = (id: number) => invoke<void>("delete_folder", { id }
 
 export const refreshAll = () => invoke<void>("refresh_all");
 
+/** Refreshes one feed, ignoring any backoff — this is the user asking. */
 export const refreshFeed = (id: number) => invoke<void>("refresh_feed", { id });
 
 /* ---- opml ---- */

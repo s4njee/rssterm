@@ -10,12 +10,15 @@
     searchQuery: string;
     /** True while the search input owns the keyboard (INSERT mode). */
     searchActive: boolean;
+    /** Whether read articles are hidden — the header's `--unread` flag. */
+    unreadOnly: boolean;
     loading: boolean;
     nowMs: number;
     onSelect: (id: number) => void;
     onSearchInput: (query: string) => void;
     onSearchFocus: () => void;
     onSearchBlur: () => void;
+    onToggleUnreadOnly: () => void;
     /** Called near the end of the list to page in more rows. */
     onLoadMore: () => void;
   }
@@ -26,12 +29,14 @@
     selectedId,
     searchQuery,
     searchActive,
+    unreadOnly,
     loading,
     nowMs,
     onSelect,
     onSearchInput,
     onSearchFocus,
     onSearchBlur,
+    onToggleUnreadOnly,
     onLoadMore,
   }: Props = $props();
 
@@ -90,7 +95,17 @@
         onblur={onSearchBlur}
       />
     {:else}
-      <span class="scope">{scope} --unread</span>
+      <span class="scope">{scope}</span>
+      <!-- The design renders `--unread` as static text; it is a real flag, so
+           it reads as a flag: accent when on, and clickable either way. -->
+      <button
+        class="flag"
+        class:on={unreadOnly}
+        onclick={onToggleUnreadOnly}
+        title="u — show unread only"
+      >
+        {unreadOnly ? "--unread" : "--all"}
+      </button>
       <span class="search-hint" aria-hidden="true">[/]</span>
     {/if}
   </div>
@@ -143,10 +158,23 @@
 
   .scope {
     color: var(--text-secondary);
-    flex: 1;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .flag {
+    color: var(--text-dim);
+    flex: 1;
+    white-space: nowrap;
+  }
+
+  .flag.on {
+    color: var(--accent);
+  }
+
+  .flag:hover {
+    color: var(--text-primary);
   }
 
   .search {

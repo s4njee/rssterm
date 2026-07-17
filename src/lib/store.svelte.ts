@@ -34,6 +34,7 @@ export type VimMode = "NORMAL" | "INSERT";
 const UI_KEYS = {
   filter: "activeFilter",
   selected: "selectedArticleId",
+  unreadOnly: "unreadOnly",
 } as const;
 
 export class AppStore {
@@ -51,6 +52,8 @@ export class AppStore {
   searchActive = $state(false);
   helpOpen = $state(false);
   addFeedOpen = $state(false);
+  /** The list header's `--unread` flag: hide articles already read. */
+  unreadOnly = $state(false);
   /** Narrow layout only: which screen is showing. */
   narrowView = $state<"list" | "reader">("list");
 
@@ -59,8 +62,17 @@ export class AppStore {
   lastSyncedAt = $state<number | null>(null);
   loadingList = $state(false);
   loadingArticle = $state(false);
+  /**
+   * Rows matching the current list, which is not `articles.length` — that is
+   * only the loaded page. The status bar's `x of N` would otherwise claim a
+   * 2,500-article feed holds 200.
+   */
+  total = $state(0);
   /** Transient one-line message for the status bar. Set it via `notify`. */
   status = $state<string | null>(null);
+  /** Whether `status` is a failure. Colour lies otherwise: a red "marked 10
+   *  read" reads as an error report. */
+  statusIsError = $state(false);
   /** Ticks so relative timestamps re-render without new data. */
   nowMs = $state(Date.now());
 
@@ -78,11 +90,17 @@ export class AppStore {
    * the legend, and a failure that matters is already visible for as long as it
    * lasts as a `!` on the feed row itself.
    */
-  notify(message: string | null) {
+  notify(message: string | null, { isError = false } = {}) {
     clearTimeout(this.statusTimer);
     this.status = message;
+    this.statusIsError = isError;
     if (message === null) return;
     this.statusTimer = setTimeout(() => (this.status = null), 6000);
+  }
+
+  /** Shorthand for the many `catch` blocks that all do the same thing. */
+  private fail(error: unknown) {
+    this.notify(api.errorMessage(error), { isError: true });
   }
 
   /* ---- derived ---- */
@@ -99,11 +117,6 @@ export class AppStore {
   get position(): number {
     if (this.selectedId === null) return 0;
     return this.articles.findIndex((a) => a.id === this.selectedId) + 1;
-  }
-
-  /** The status bar's `x of N`. N is the current list, not the unread total. */
-  get total(): number {
-    return this.articles.length;
   }
 
   /* ---- lifecycle ---- */
@@ -145,6 +158,7 @@ export class AppStore {
           payload.feedsFailed > 0
             ? `${payload.feedsFailed} feed${payload.feedsFailed > 1 ? "s" : ""} failed to sync`
             : null,
+          { isError: payload.feedsFailed > 0 },
         );
         // `lastSyncedAt` is deliberately not taken from the event: a run where
         // every feed failed must not report "synced just now". reloadCounts()
@@ -170,29 +184,33 @@ export class AppStore {
         void this.refresh();
       }),
       await listen<string>(OPML_EVENTS.error, ({ payload }) => {
-        this.notify(payload);
+        this.notify(payload, { isError: true });
       }),
     );
   }
 
   private async restoreUiState() {
     try {
-      const [filter, selected] = await Promise.all([
+      const [filter, selected, unreadOnly] = await Promise.all([
         api.getUiState(UI_KEYS.filter),
         api.getUiState(UI_KEYS.selected),
+        api.getUiState(UI_KEYS.unreadOnly),
       ]);
       if (filter) this.activeFilter = JSON.parse(filter) as Filter;
       if (selected) this.selectedId = Number(selected) || null;
+      this.unreadOnly = unreadOnly === "true";
     } catch {
       // A corrupt or missing preference must never stop the app from opening.
       this.activeFilter = { kind: "all" };
       this.selectedId = null;
+      this.unreadOnly = false;
     }
   }
 
   private persistUiState() {
     void api.setUiState(UI_KEYS.filter, JSON.stringify(this.activeFilter));
     void api.setUiState(UI_KEYS.selected, String(this.selectedId ?? ""));
+    void api.setUiState(UI_KEYS.unreadOnly, String(this.unreadOnly));
   }
 
   /* ---- loading ---- */
@@ -222,9 +240,30 @@ export class AppStore {
     this.loadingList = true;
     try {
       const offset = reset ? 0 : this.articles.length;
-      const page = await api.listArticles(this.activeFilter, this.searchQuery, PAGE_SIZE, offset);
+      // Opening an article marks it read, so under `--unread` it would drop out
+      // from under the reader on the next reload. Pin it until the user moves on.
+      const keepId = this.unreadOnly ? this.selectedId : null;
+      const page = await api.listArticles(
+        this.activeFilter,
+        this.searchQuery,
+        this.unreadOnly,
+        keepId,
+        PAGE_SIZE,
+        offset,
+      );
       this.articles = reset ? page : [...this.articles, ...page];
       this.hasMore = page.length === PAGE_SIZE;
+
+      // Only the query determines the count, so paging in more rows cannot
+      // change it — re-count only when the query itself changed.
+      if (reset) {
+        this.total = await api.countArticles(
+          this.activeFilter,
+          this.searchQuery,
+          this.unreadOnly,
+          keepId,
+        );
+      }
 
       // A selection that the new filter or search excludes is no longer real.
       if (this.selectedId !== null && !this.articles.some((a) => a.id === this.selectedId)) {
@@ -234,7 +273,7 @@ export class AppStore {
         }
       }
     } catch (error) {
-      this.notify(api.errorMessage(error));
+      this.fail(error);
     } finally {
       this.loadingList = false;
     }
@@ -255,7 +294,7 @@ export class AppStore {
     } catch (error) {
       if (request === this.articleRequest) {
         this.currentArticle = null;
-        this.notify(api.errorMessage(error));
+        this.fail(error);
       }
     } finally {
       if (request === this.articleRequest) this.loadingArticle = false;
@@ -299,6 +338,13 @@ export class AppStore {
     void this.loadArticles({ reset: true });
   }
 
+  /** Toggles the list header's `--unread` flag. */
+  toggleUnreadOnly() {
+    this.unreadOnly = !this.unreadOnly;
+    this.persistUiState();
+    void this.loadArticles({ reset: true });
+  }
+
   /* ---- mutations (optimistic, then re-read) ---- */
 
   /** Applies `patch` to a row in the list and to the reader if it is showing. */
@@ -319,7 +365,7 @@ export class AppStore {
       await this.reloadCounts();
     } catch (error) {
       this.patchArticle(id, { isRead: !read });
-      this.notify(api.errorMessage(error));
+      this.fail(error);
     }
   }
 
@@ -328,6 +374,22 @@ export class AppStore {
     const article = this.articles.find((a) => a.id === id) ?? this.currentArticle;
     if (!article) return;
     await this.markRead(id, !article.isRead);
+  }
+
+  /**
+   * Marks everything in the current list read.
+   *
+   * Scoped to the active filter, not the whole database: "mark all read" while
+   * looking at one feed must not silently clear the other thirty.
+   */
+  async markAllRead() {
+    try {
+      const changed = await api.markFilterRead(this.activeFilter);
+      this.notify(changed === 0 ? "nothing unread here" : `marked ${changed} read`);
+      await Promise.all([this.reloadCounts(), this.loadArticles({ reset: true })]);
+    } catch (error) {
+      this.fail(error);
+    }
   }
 
   async toggleStar(id: number | null = this.selectedId) {
@@ -343,7 +405,7 @@ export class AppStore {
       await this.reloadCounts();
     } catch (error) {
       this.patchArticle(id, { isStarred: article.isStarred });
-      this.notify(api.errorMessage(error));
+      this.fail(error);
     }
   }
 
@@ -359,7 +421,7 @@ export class AppStore {
       await this.reloadCounts();
     } catch (error) {
       this.patchArticle(id, { isSaved: article.isSaved });
-      this.notify(api.errorMessage(error));
+      this.fail(error);
     }
   }
 
@@ -376,7 +438,7 @@ export class AppStore {
     try {
       await api.openInBrowser(url);
     } catch (error) {
-      this.notify(api.errorMessage(error));
+      this.fail(error);
     }
   }
 
@@ -415,7 +477,7 @@ export class AppStore {
       await api.setFolderCollapsed(id, collapsed);
     } catch (error) {
       this.folders = this.folders.map((f) => (f.id === id ? { ...f, collapsed: !collapsed } : f));
-      this.notify(api.errorMessage(error));
+      this.fail(error);
     }
   }
 
@@ -423,7 +485,16 @@ export class AppStore {
     try {
       await api.refreshAll();
     } catch (error) {
-      this.notify(api.errorMessage(error));
+      this.fail(error);
+    }
+  }
+
+  /** Refreshes a single feed. Ignores backoff — the user asked for this one. */
+  async refreshFeed(id: number) {
+    try {
+      await api.refreshFeed(id);
+    } catch (error) {
+      this.fail(error);
     }
   }
 
@@ -444,7 +515,7 @@ export class AppStore {
       }
       await Promise.all([this.reloadCounts(), this.loadArticles({ reset: true })]);
     } catch (error) {
-      this.notify(api.errorMessage(error));
+      this.fail(error);
     }
   }
 
@@ -453,7 +524,7 @@ export class AppStore {
       await api.renameFeed(id, title);
       await Promise.all([this.reloadCounts(), this.loadArticles({ reset: true })]);
     } catch (error) {
-      this.notify(api.errorMessage(error));
+      this.fail(error);
     }
   }
 
@@ -462,7 +533,7 @@ export class AppStore {
       await api.moveFeed(id, folderId);
       await this.reloadCounts();
     } catch (error) {
-      this.notify(api.errorMessage(error));
+      this.fail(error);
     }
   }
 
@@ -477,7 +548,7 @@ export class AppStore {
       await api.renameFolder(id, name);
       await this.reloadCounts();
     } catch (error) {
-      this.notify(api.errorMessage(error));
+      this.fail(error);
     }
   }
 
@@ -490,7 +561,7 @@ export class AppStore {
       }
       await Promise.all([this.reloadCounts(), this.loadArticles({ reset: true })]);
     } catch (error) {
-      this.notify(api.errorMessage(error));
+      this.fail(error);
     }
   }
 }

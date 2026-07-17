@@ -215,10 +215,12 @@ pub fn mark_feed_synced(
     etag: Option<&str>,
     last_modified: Option<&str>,
 ) -> Result<()> {
+    let now = now();
     conn.execute(
-        "UPDATE feeds SET last_synced_at = ?2, last_error = NULL, etag = ?3, last_modified = ?4
+        "UPDATE feeds SET last_synced_at = ?2, last_attempt_at = ?2, last_error = NULL,
+                etag = ?3, last_modified = ?4, consecutive_failures = 0
          WHERE id = ?1",
-        params![id, now(), etag, last_modified],
+        params![id, now, etag, last_modified],
     )?;
     Ok(())
 }
@@ -226,31 +228,62 @@ pub fn mark_feed_synced(
 pub fn mark_feed_error(conn: &Connection, id: i64, error: &str) -> Result<()> {
     // last_synced_at is left alone: the feed's content is still as fresh as
     // its last success, and "synced 4m ago" should not advance on a failure.
+    // last_attempt_at does advance — that is what backoff is measured from.
     conn.execute(
-        "UPDATE feeds SET last_error = ?2 WHERE id = ?1",
-        params![id, error],
+        "UPDATE feeds SET last_error = ?2, last_attempt_at = ?3,
+                consecutive_failures = consecutive_failures + 1
+         WHERE id = ?1",
+        params![id, error, now()],
     )?;
     Ok(())
 }
 
+/// What the scheduler needs to decide whether a feed is worth trying.
+pub struct FeedSyncCandidate {
+    pub id: i64,
+    pub consecutive_failures: i64,
+    pub last_attempt_at: Option<i64>,
+}
+
+pub fn feed_sync_candidates(conn: &Connection) -> Result<Vec<FeedSyncCandidate>> {
+    let mut stmt =
+        conn.prepare("SELECT id, consecutive_failures, last_attempt_at FROM feeds ORDER BY id")?;
+    let rows = stmt.query_map([], |row| {
+        Ok(FeedSyncCandidate {
+            id: row.get(0)?,
+            consecutive_failures: row.get(1)?,
+            last_attempt_at: row.get(2)?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
 /* ---------------- articles ---------------- */
 
-pub fn list_articles(
-    conn: &Connection,
-    filter: Filter,
-    search: Option<&str>,
-    limit: i64,
-    offset: i64,
-) -> Result<Vec<ArticleListItem>> {
-    let mut sql = String::from(
-        "SELECT a.id, a.feed_id, fe.title, a.title, a.published_at,
-                a.is_read, a.is_starred, a.is_saved
-         FROM articles a JOIN feeds fe ON fe.id = a.feed_id
-         WHERE ",
-    );
-    let mut args: Vec<Value> = Vec::new();
+/// What the list pane is currently showing: a filter, an optional search, and
+/// whether read articles are hidden.
+#[derive(Debug, Clone, Copy)]
+pub struct ListQuery<'a> {
+    pub filter: Filter,
+    pub search: Option<&'a str>,
+    /// The list header's `--unread` flag.
+    pub unread_only: bool,
+    /// Show this article even when `unread_only` would hide it.
+    ///
+    /// Opening an article marks it read, so without this the row you are
+    /// reading disappears out from under you on the next reload — taking the
+    /// reader pane and your place in the list with it.
+    pub keep_id: Option<i64>,
+}
 
-    match filter {
+/// The `WHERE` clause shared by the list and its count.
+///
+/// Built once so the two can never disagree about what "the current list" is —
+/// a count that does not match the rows is worse than no count at all.
+fn list_where(query: ListQuery, args: &mut Vec<Value>) -> String {
+    let mut sql = String::new();
+
+    match query.filter {
         Filter::All => sql.push_str("1 = 1"),
         Filter::Starred => sql.push_str("a.is_starred = 1"),
         Filter::Saved => sql.push_str("a.is_saved = 1"),
@@ -264,14 +297,42 @@ pub fn list_articles(
         }
     }
 
-    let query = search.map(str::trim).filter(|q| !q.is_empty());
-    if let Some(q) = query {
+    if query.unread_only {
+        match query.keep_id {
+            Some(id) => {
+                sql.push_str(" AND (a.is_read = 0 OR a.id = ?)");
+                args.push(id.into());
+            }
+            None => sql.push_str(" AND a.is_read = 0"),
+        }
+    }
+
+    let search = query.search.map(str::trim).filter(|q| !q.is_empty());
+    if let Some(q) = search {
         // Search spans the article title and its feed's name, per the handoff.
         sql.push_str(" AND (a.title LIKE ? ESCAPE '\\' OR fe.title LIKE ? ESCAPE '\\')");
         let pattern = format!("%{}%", escape_like(q));
         args.push(pattern.clone().into());
         args.push(pattern.into());
     }
+
+    sql
+}
+
+pub fn list_articles(
+    conn: &Connection,
+    query: ListQuery,
+    limit: i64,
+    offset: i64,
+) -> Result<Vec<ArticleListItem>> {
+    let mut args: Vec<Value> = Vec::new();
+    let mut sql = format!(
+        "SELECT a.id, a.feed_id, fe.title, a.title, a.published_at,
+                a.is_read, a.is_starred, a.is_saved
+         FROM articles a JOIN feeds fe ON fe.id = a.feed_id
+         WHERE {}",
+        list_where(query, &mut args)
+    );
 
     // id breaks ties so paging is stable when timestamps collide (feeds often
     // publish a whole batch with one timestamp).
@@ -293,6 +354,17 @@ pub fn list_articles(
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+/// How many articles the current list has in total, for the status bar's
+/// `x of N`. Counting in SQL keeps N honest when only one page is loaded.
+pub fn count_articles(conn: &Connection, query: ListQuery) -> Result<i64> {
+    let mut args: Vec<Value> = Vec::new();
+    let sql = format!(
+        "SELECT count(*) FROM articles a JOIN feeds fe ON fe.id = a.feed_id WHERE {}",
+        list_where(query, &mut args)
+    );
+    Ok(conn.query_row(&sql, params_from_iter(args), |r| r.get(0))?)
 }
 
 pub fn get_article(conn: &Connection, id: i64) -> Result<ArticleFull> {
@@ -394,6 +466,23 @@ pub fn unread_summary(conn: &Connection) -> Result<UnreadSummary> {
             })
         },
     )?)
+}
+
+/// Deletes read articles older than `retention_days`, returning how many went.
+///
+/// Without this the database only ever grows. Starred and saved articles are
+/// exempt: the user asked to keep those, and that is the whole point of the
+/// flags. Unread articles are exempt too — deleting something the user has not
+/// seen is the one unforgivable failure for a reader.
+pub fn prune_articles(conn: &Connection, retention_days: i64) -> Result<usize> {
+    let cutoff = now() - retention_days * 24 * 3600;
+    let deleted = conn.execute(
+        "DELETE FROM articles
+          WHERE is_read = 1 AND is_starred = 0 AND is_saved = 0
+            AND coalesce(published_at, created_at) < ?1",
+        params![cutoff],
+    )?;
+    Ok(deleted)
 }
 
 /// An article as produced by the sync pipeline, ready to store.

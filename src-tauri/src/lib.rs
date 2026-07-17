@@ -11,6 +11,15 @@ use std::sync::Arc;
 use db::Db;
 use sync::SyncGuard;
 
+/// How long a read article is kept before it is pruned at startup.
+///
+/// Fixed rather than configurable: a reader that quietly grows forever is a
+/// bug, and 90 days is far past when anyone re-reads a story they have already
+/// seen. Starred and saved articles are never pruned, which is what those flags
+/// are for. Exposed as a setting only if someone actually wants a different
+/// number (backlog F7).
+const RETENTION_DAYS: i64 = 90;
+
 /// Shared state for the Tauri commands.
 pub struct AppState {
     pub db: Arc<Db>,
@@ -38,6 +47,17 @@ pub fn run() {
                 db.with(db::seed::seed)?;
             }
 
+            // Prune once per launch rather than on a timer: it is housekeeping,
+            // not a feature, and a long-running window has nothing new to prune.
+            match db.with(|conn| db::repo::prune_articles(conn, RETENTION_DAYS)) {
+                Ok(0) => {}
+                Ok(pruned) => {
+                    println!("pruned {pruned} read articles older than {RETENTION_DAYS} days")
+                }
+                // Housekeeping must never stop the app from opening.
+                Err(error) => eprintln!("could not prune old articles: {error}"),
+            }
+
             let sync_guard = Arc::new(SyncGuard::default());
             app.manage(AppState {
                 db: db.clone(),
@@ -55,6 +75,7 @@ pub fn run() {
             commands::list_feeds,
             commands::unread_summary,
             commands::list_articles,
+            commands::count_articles,
             commands::get_article,
             commands::set_read,
             commands::mark_filter_read,

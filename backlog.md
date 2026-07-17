@@ -9,74 +9,65 @@ Effort: **S** = under an hour, **M** = a session, **L** = multiple sessions.
 
 ---
 
-## P1 — Bugs and loose ends from v1
+## ✅ P1 — Bugs and loose ends from v1 — **done**
 
-These are defects or half-wired features, not new scope.
+These were defects or half-wired features, not new scope.
 
-- **B1 (S) Per-feed refresh actually refreshes one feed.**
-  The sidebar context menu's "refresh" calls `refresh_all` — the backend's
-  `refresh_feed` command exists and is registered but nothing invokes it. Wire
-  the menu item (and narrow-layout equivalent) to `refreshFeed(feed.id)`.
+- **B1 (S) Per-feed refresh actually refreshes one feed.** ✅
+  The context menu's "refresh" called `refresh_all`, so refreshing one feed hit
+  all eleven. Now calls `refresh_feed`, which also bypasses backoff — a manual
+  refresh is the user overriding us. *Verified: refreshing Rust Blog moved only
+  its `last_attempt_at`; the other feeds' were untouched.*
 
-- **B2 (S) Reset reader scroll on article change.**
-  Selecting a new article keeps the previous article's scroll offset. Scroll
-  the reader pane to top when `currentArticle.id` changes.
+- **B2 (S) Reset reader scroll on article change.** ✅
+  *Fixing this introduced a second bug worth knowing about: the obvious effect
+  (`void article?.id`) re-runs on **any** change to `article`, because reading a
+  field makes the whole object a dependency — so starring an article scrolled
+  the reader back to the top mid-read. Now guarded on the id actually changing.*
 
-- **B3 (S) Status bar `x of N` should be honest about N.**
-  With a large feed it reads "0 of 200" when 2,524 articles match the filter,
-  because N is the *loaded page*, not the result count. Either add a cheap
-  `count_articles(filter, search)` query, or render `200+` when another page
-  exists. Pick whichever reads better; do not add a running total to state.
+- **B3 (S) Status bar `x of N` honest about N.** ✅
+  Added `count_articles`, sharing one `list_where` builder with `list_articles`
+  so the count can never disagree with the rows. *Verified: hacker news reads
+  "0 of 10" under `--unread` and "0 of 12" under `--all`.*
 
-- **B4 (S) `d` (save for later) is missing from the status bar legend.**
-  It's in the help overlay but not the always-visible legend, making the
-  read-later feature nearly undiscoverable. The handoff's legend shows five
-  items; swap one in contextually or append it — visual check against the
-  design before settling.
+- **B4 (S) `d` missing from the status bar legend.** ✅
+  Appended, making six. Save-for-later had a sidebar filter with no visible way
+  to put anything in it.
 
-- **B5 (S) Escape in the add-feed modal while the URL field is focused.**
-  Escape closes the modal via the global INSERT-mode branch, but only blurs
-  the field on first press when focus is in an input — verify one press (not
-  two) closes the modal, and fix if it's two.
+- **B5 (S) Escape in the add-feed modal.** ✅
+  Was already one press. Verified rather than assumed, with focus in the field.
 
-## P2 — Small wins that finish existing features
+## ✅ P2 — Small wins that finish existing features — **done**
 
-Backend support already exists for most of these; they are UI affordances.
+- **F1 (S) Mark all read.** ✅ `M`, scoped to the active filter, reporting
+  "marked 10 read". *Verified: cleared hacker news (10) and left the other
+  feeds alone.*
 
-- **F1 (S) Mark all read.**
-  `mark_filter_read` is implemented and tested in Rust with zero UI. Add
-  `shift+M` (or `ctrl+m`) to mark the current filter read, with the count in a
-  transient status message ("marked 24 read"). This is the single most-used
-  operation in any reader; it's indefensible that the backend has it and the
-  user doesn't.
+- **F2 (S) Unread-only toggle.** ✅ `u`, or click the flag. The header's
+  `--unread` was static text; it now shows `--unread`/`--all` for real and
+  composes with filters and search. Persisted across restarts.
+  *One thing the plan missed:* opening an article marks it read, so under
+  `--unread` the row you are reading would vanish from under you on the next
+  reload — taking the reader pane and your place in the list. The query pins
+  the selected article (`keep_id`) until you move on.
 
-- **F2 (S) Unread-only toggle.**
-  The list header literally renders `--unread` as static text; make it true.
-  `u` toggles the flag, header shows `--unread` / `--all`, filter composes
-  with search. One boolean in the store, one `WHERE` clause already supported
-  by the repo's filter shapes (add `unread` as a modifier, not a new filter).
+- **F3 (S) Keyboard scrolling in the reader.** ✅ `space` / `shift+space`.
 
-- **F3 (S) Keyboard scrolling in the reader.**
-  `space` / `shift+space` (or `ctrl+d/u`) page the reader pane. j/k own list
-  navigation, so reading a long article currently requires the mouse — the one
-  place the "keyboard-first" claim breaks down.
+- **F4 (S) `gg` chord.** ✅ **Resolved by deleting the ticket, not by code.**
+  Bare `g` already goes to the top, so `gg` goes to the top twice — idempotent.
+  Vim muscle memory already works; a chord state machine would have bought no
+  behaviour, only the ability to reject a lone `g`. The help now reads `gg / G`.
 
-- **F4 (S) `gg` chord.**
-  v1 shipped bare `g` for top to avoid a chord state machine. A two-key chord
-  with a 500ms timeout is ~15 lines in the existing keyboard controller and
-  makes `G`/`gg` behave the way vim hands expect. Keep bare `g` working too.
+- **F5 (M) Article retention.** ✅ Read articles older than 90 days are pruned
+  at launch. Starred, saved and **unread** articles are exempt — deleting
+  something the user has not seen is the one unforgivable bug for a reader.
+  *Deviation:* no setting. A fixed 90 days is one constant; a knob with no UI
+  would repeat exactly the mistake F1 existed to fix. F7 can expose it if
+  anyone wants a different number.
 
-- **F5 (M) Article retention.**
-  The database grows without bound (2,500 articles in one feed during testing
-  was effortless to create). Prune on startup: delete read articles older than
-  N days (default 90) that are neither starred nor saved. Starred/saved are
-  permanent by definition. One `DELETE` + one setting; this *preserves*
-  lightweightness rather than adding to it.
-
-- **F6 (S) Backoff for dead feeds.**
-  A feed that has failed its last K syncs gets skipped until a manual refresh
-  or a longer interval passes. Prevents hammering dead URLs every 15 minutes
-  forever. `consecutive_failures` column + a guard in the scheduler path.
+- **F6 (S) Backoff for dead feeds.** ✅ Three failures are free (blips happen),
+  then the wait doubles 1h → 16h. Scheduled runs respect it; pressing `r` or
+  refreshing one feed ignores it.
 
 ## P3 — Features with a real case
 
@@ -154,7 +145,8 @@ not overlooked. Revisit only if the app's mission changes.
 
 ## Suggested next session
 
-P1 in one sitting (five S items, all verifiable in the running app), then F1 +
-F2 + F3 — after which every feature the backend implements has a surface, the
-design's `--unread` copy is true, and keyboard-first holds end to end. F5/F6
-next to keep long-running installs healthy. Everything after that on demand.
+P1 and P2 are done: every feature the backend implements now has a surface, the
+design's `--unread` copy is true, keyboard-first holds end to end, and storage
+is bounded. P3 is next, on demand — **F8 (full-text extraction)** is the one
+users will actually feel, and the only remaining item whose complexity is
+clearly earned.

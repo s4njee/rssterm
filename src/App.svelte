@@ -44,7 +44,7 @@
       x,
       y,
       items: [
-        { label: "refresh", action: () => void store.refresh() },
+        { label: "refresh", action: () => void store.refreshFeed(feed.id) },
         {
           label: "rename…",
           action: () => {
@@ -132,12 +132,14 @@
         selectedId={store.selectedId}
         searchQuery={store.searchQuery}
         searchActive={store.searchActive}
+        unreadOnly={store.unreadOnly}
         loading={store.loadingList}
         nowMs={store.nowMs}
         onSelect={(id) => void store.select(id)}
         onSearchInput={(query) => store.setSearch(query)}
         onSearchFocus={() => store.focusSearch()}
         onSearchBlur={() => store.blurSearch()}
+        onToggleUnreadOnly={() => store.toggleUnreadOnly()}
         onLoadMore={() => store.loadMore()}
       />
 
@@ -158,6 +160,7 @@
       position={store.position}
       total={store.total}
       status={store.status}
+      statusIsError={store.statusIsError}
     />
   </div>
 {/if}

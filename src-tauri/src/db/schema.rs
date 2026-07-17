@@ -60,6 +60,14 @@ const MIGRATIONS: &[&str] = &[
         value TEXT NOT NULL
     );
     "#,
+    // v2 — sync backoff for feeds that keep failing.
+    //
+    // `last_synced_at` deliberately only advances on success, so it cannot double
+    // as "when did we last try". Backoff needs the attempt time.
+    r#"
+    ALTER TABLE feeds ADD COLUMN consecutive_failures INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE feeds ADD COLUMN last_attempt_at INTEGER;
+    "#,
 ];
 
 /// Bring `conn` up to the latest schema version. Safe to call on every launch.

@@ -173,13 +173,33 @@ async fn sync_many(app: &AppHandle, db: Arc<Db>, feed_ids: Vec<i64>) {
     );
 }
 
-/// Refreshes every feed. Returns immediately if a sync is already in flight.
-pub async fn refresh_all(app: AppHandle, db: Arc<Db>, guard: Arc<SyncGuard>) {
+/// How long to leave a repeatedly-failing feed alone.
+///
+/// The first couple of failures are usually a blip (a flaky network, a deploy),
+/// so they cost nothing. After that the wait doubles — 1h, 2h, 4h, 8h, capped at
+/// 16h — which stops a dead URL from being retried 96 times a day forever. The
+/// user asking for a refresh always overrides this.
+fn backoff_seconds(consecutive_failures: i64) -> i64 {
+    const GRACE: i64 = 3;
+    if consecutive_failures < GRACE {
+        return 0;
+    }
+    let doublings = (consecutive_failures - GRACE).min(4) as u32;
+    3600 * (1i64 << doublings)
+}
+
+/// Refreshes feeds. Returns immediately if a sync is already in flight.
+///
+/// `force` is the difference between the user pressing `r` and the 15-minute
+/// timer firing: a scheduled run skips feeds still in backoff, an asked-for one
+/// tries everything.
+pub async fn refresh_all(app: AppHandle, db: Arc<Db>, guard: Arc<SyncGuard>, force: bool) {
     let Some(token) = guard.try_acquire() else {
         return;
     };
-    let feed_ids = match db.with(repo::list_feeds) {
-        Ok(feeds) => feeds.into_iter().map(|f| f.id).collect::<Vec<_>>(),
+
+    let candidates = match db.with(repo::feed_sync_candidates) {
+        Ok(candidates) => candidates,
         Err(error) => {
             let _ = app.emit(
                 events::SYNC_ERROR,
@@ -191,6 +211,23 @@ pub async fn refresh_all(app: AppHandle, db: Arc<Db>, guard: Arc<SyncGuard>) {
             return;
         }
     };
+
+    let now = repo::now();
+    let feed_ids: Vec<i64> = candidates
+        .into_iter()
+        .filter(|feed| {
+            if force {
+                return true;
+            }
+            let wait = backoff_seconds(feed.consecutive_failures);
+            match feed.last_attempt_at {
+                Some(attempted) => now - attempted >= wait,
+                None => true,
+            }
+        })
+        .map(|feed| feed.id)
+        .collect();
+
     sync_many(&app, db, feed_ids).await;
     drop(token);
 }
@@ -246,7 +283,8 @@ pub fn spawn_scheduler(app: AppHandle, db: Arc<Db>, guard: Arc<SyncGuard>) {
 
         loop {
             ticker.tick().await;
-            refresh_all(app.clone(), db.clone(), guard.clone()).await;
+            // Scheduled, so feeds in backoff are left alone.
+            refresh_all(app.clone(), db.clone(), guard.clone(), false).await;
         }
     });
 }
@@ -254,6 +292,27 @@ pub fn spawn_scheduler(app: AppHandle, db: Arc<Db>, guard: Arc<SyncGuard>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_healthy_or_briefly_flaky_feed_is_never_held_back() {
+        // A blip must not delay the next scheduled run.
+        for failures in 0..3 {
+            assert_eq!(backoff_seconds(failures), 0, "{failures} failures");
+        }
+    }
+
+    #[test]
+    fn backoff_doubles_then_stops_at_16h() {
+        assert_eq!(backoff_seconds(3), 3600);
+        assert_eq!(backoff_seconds(4), 2 * 3600);
+        assert_eq!(backoff_seconds(5), 4 * 3600);
+        assert_eq!(backoff_seconds(6), 8 * 3600);
+        assert_eq!(backoff_seconds(7), 16 * 3600);
+        // Capped: a feed dead for a month is still retried within a day, and
+        // the shift can never overflow.
+        assert_eq!(backoff_seconds(8), 16 * 3600);
+        assert_eq!(backoff_seconds(1000), 16 * 3600);
+    }
 
     #[test]
     fn the_guard_admits_one_sync_at_a_time() {

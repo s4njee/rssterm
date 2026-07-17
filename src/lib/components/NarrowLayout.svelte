@@ -48,27 +48,31 @@
       </div>
     </nav>
 
-    <div class="reader scroll">
-      <div class="kicker">
-        {article.feedTitle}{article.folderName ? ` / ${article.folderName}` : ""}
-      </div>
-      <h1>{article.title}</h1>
-      <div class="byline">
-        {[
-          article.author ? `@${article.author}` : null,
-          readingTime(article.contentHtml),
-          article.publishedAt ? `${relativeTime(article.publishedAt, store.nowMs)} ago` : null,
-        ]
-          .filter(Boolean)
-          .join(" · ")}
-      </div>
+    <!-- Keyed by article id so switching articles remounts the pane at the top,
+         and tagged so `space` can page it (see keyboard.ts). -->
+    {#key article.id}
+      <div class="reader scroll" data-reader-scroll>
+        <div class="kicker">
+          {article.feedTitle}{article.folderName ? ` / ${article.folderName}` : ""}
+        </div>
+        <h1>{article.title}</h1>
+        <div class="byline">
+          {[
+            article.author ? `@${article.author}` : null,
+            readingTime(article.contentHtml),
+            article.publishedAt ? `${relativeTime(article.publishedAt, store.nowMs)} ago` : null,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </div>
 
-      {#if bodyHtml}
-        <ArticleBody html={bodyHtml} onLinkClick={(url) => store.openUrl(url)} />
-      {:else}
-        <div class="empty">this feed provides no content — ↗ to open the original</div>
-      {/if}
-    </div>
+        {#if bodyHtml}
+          <ArticleBody html={bodyHtml} onLinkClick={(url) => store.openUrl(url)} />
+        {:else}
+          <div class="empty">this feed provides no content — ↗ to open the original</div>
+        {/if}
+      </div>
+    {/key}
   </div>
 {:else}
   <div class="screen">
