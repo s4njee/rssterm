@@ -1,0 +1,265 @@
+//! The sync engine: fetch, parse, store, and tell the UI about it.
+
+pub mod fetch;
+pub mod parse;
+pub mod sanitize;
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
+use tauri::{AppHandle, Emitter};
+use tokio::sync::Semaphore;
+use url::Url;
+
+use crate::db::{repo, Db};
+use crate::error::{AppError, Result};
+use crate::models::{events, Feed, SyncErrorEvent, SyncFeedUpdated, SyncFinished};
+
+/// Feeds fetched at once. Enough to make a refresh feel instant on a normal
+/// subscription list without opening a connection per feed.
+const CONCURRENCY: usize = 6;
+
+/// How often feeds refresh on their own.
+pub const INTERVAL: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+
+/// Guards against overlapping syncs — a second refresh while one is running
+/// would double the requests and race on the same rows for no benefit.
+#[derive(Default)]
+pub struct SyncGuard(AtomicBool);
+
+impl SyncGuard {
+    /// Returns a token that clears the flag on drop, or `None` if a sync is
+    /// already running.
+    fn try_acquire(self: &Arc<Self>) -> Option<SyncToken> {
+        self.0
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .ok()
+            .map(|_| SyncToken(self.clone()))
+    }
+}
+
+pub struct SyncToken(Arc<SyncGuard>);
+
+impl Drop for SyncToken {
+    fn drop(&mut self) {
+        self.0 .0.store(false, Ordering::Release);
+    }
+}
+
+/// Syncs one feed. Returns how many articles were new.
+///
+/// Errors are returned, not emitted — the caller decides how a single feed's
+/// failure is reported.
+async fn sync_feed(db: &Db, feed_id: i64) -> Result<usize> {
+    let (feed_url, etag, last_modified) = db.with(|conn| repo::feed_sync_state(conn, feed_id))?;
+    let url = Url::parse(&feed_url).map_err(|_| AppError::InvalidUrl(feed_url.clone()))?;
+
+    let outcome = fetch::fetch(&url, etag.as_deref(), last_modified.as_deref()).await?;
+
+    let (bytes, etag, last_modified) = match outcome {
+        // Nothing changed: record that we checked and skip the parse entirely.
+        fetch::FetchOutcome::NotModified => {
+            db.with(|conn| {
+                repo::mark_feed_synced(conn, feed_id, etag.as_deref(), last_modified.as_deref())
+            })?;
+            return Ok(0);
+        }
+        fetch::FetchOutcome::Body {
+            bytes,
+            etag,
+            last_modified,
+            ..
+        } => (bytes, etag, last_modified),
+    };
+
+    let parsed = parse::parse(&bytes, &url)?;
+
+    let new_count = db.with(|conn| {
+        // One transaction per feed: a feed's articles land all-or-nothing, so a
+        // mid-sync failure cannot leave a half-updated feed behind.
+        let tx = conn.unchecked_transaction()?;
+        let mut new_count = 0;
+        for article in &parsed.articles {
+            if repo::upsert_article(&tx, feed_id, article)? {
+                new_count += 1;
+            }
+        }
+        // Adopt the feed's own site URL if we did not have one (e.g. the feed
+        // was added straight from a feed URL).
+        if let Some(site_url) = parsed.site_url.as_deref() {
+            tx.execute(
+                "UPDATE feeds SET site_url = ?2 WHERE id = ?1 AND site_url IS NULL",
+                rusqlite::params![feed_id, site_url],
+            )?;
+        }
+        repo::mark_feed_synced(&tx, feed_id, etag.as_deref(), last_modified.as_deref())?;
+        tx.commit()?;
+        Ok(new_count)
+    })?;
+
+    Ok(new_count)
+}
+
+/// Syncs `feed_ids` concurrently, emitting progress as each finishes.
+///
+/// One feed's failure is recorded against that feed and never aborts the batch:
+/// a dead subscription must not stop the other 30 from updating.
+async fn sync_many(app: &AppHandle, db: Arc<Db>, feed_ids: Vec<i64>) {
+    let _ = app.emit(events::SYNC_STARTED, ());
+
+    let semaphore = Arc::new(Semaphore::new(CONCURRENCY));
+    let mut tasks = tokio::task::JoinSet::new();
+
+    for feed_id in feed_ids {
+        let db = db.clone();
+        let app = app.clone();
+        let semaphore = semaphore.clone();
+
+        tasks.spawn(async move {
+            // The semaphore is never closed, so acquire cannot fail.
+            let _permit = semaphore.acquire().await.expect("semaphore is open");
+
+            match sync_feed(&db, feed_id).await {
+                Ok(new_count) => {
+                    let _ = app.emit(events::SYNC_FEED_UPDATED, SyncFeedUpdated { feed_id, new_count });
+                    true
+                }
+                Err(error) => {
+                    let message = error.to_string();
+                    let _ = db.with(|conn| repo::mark_feed_error(conn, feed_id, &message));
+                    let _ = app.emit(
+                        events::SYNC_ERROR,
+                        SyncErrorEvent {
+                            feed_id: Some(feed_id),
+                            message,
+                        },
+                    );
+                    false
+                }
+            }
+        });
+    }
+
+    let mut synced = 0;
+    let mut failed = 0;
+    while let Some(result) = tasks.join_next().await {
+        match result {
+            Ok(true) => synced += 1,
+            Ok(false) => failed += 1,
+            // A panicked task must not take the whole refresh with it.
+            Err(join_error) => {
+                failed += 1;
+                let _ = app.emit(
+                    events::SYNC_ERROR,
+                    SyncErrorEvent {
+                        feed_id: None,
+                        message: format!("sync task failed: {join_error}"),
+                    },
+                );
+            }
+        }
+    }
+
+    let _ = app.emit(
+        events::SYNC_FINISHED,
+        SyncFinished {
+            synced_at: repo::now(),
+            feeds_synced: synced,
+            feeds_failed: failed,
+        },
+    );
+}
+
+/// Refreshes every feed. Returns immediately if a sync is already in flight.
+pub async fn refresh_all(app: AppHandle, db: Arc<Db>, guard: Arc<SyncGuard>) {
+    let Some(token) = guard.try_acquire() else {
+        return;
+    };
+    let feed_ids = match db.with(repo::list_feeds) {
+        Ok(feeds) => feeds.into_iter().map(|f| f.id).collect::<Vec<_>>(),
+        Err(error) => {
+            let _ = app.emit(
+                events::SYNC_ERROR,
+                SyncErrorEvent {
+                    feed_id: None,
+                    message: error.to_string(),
+                },
+            );
+            return;
+        }
+    };
+    sync_many(&app, db, feed_ids).await;
+    drop(token);
+}
+
+/// Refreshes a single feed, bypassing the whole-run guard so one feed can be
+/// retried while a full sync is running.
+pub async fn refresh_feed(app: AppHandle, db: Arc<Db>, feed_id: i64) {
+    sync_many(&app, db, vec![feed_id]).await;
+}
+
+/// Subscribes to `input`, which may be a feed URL or a site to discover one on.
+pub async fn add_feed(db: &Db, input: &str, folder_id: Option<i64>) -> Result<Feed> {
+    let requested = fetch::normalize_url(input)?;
+    let (feed_url, bytes) = fetch::fetch_feed_or_discover(&requested).await?;
+
+    // Check before parsing: re-subscribing is a common mistake and the error
+    // should be immediate and specific.
+    if let Some(_existing) = db.with(|conn| repo::find_feed_by_url(conn, feed_url.as_str()))? {
+        return Err(AppError::DuplicateFeed(feed_url.to_string()));
+    }
+
+    let parsed = parse::parse(&bytes, &feed_url)?;
+    let title = parsed
+        .title
+        .clone()
+        .unwrap_or_else(|| feed_url.host_str().unwrap_or("untitled feed").to_string());
+
+    db.with(|conn| {
+        let tx = conn.unchecked_transaction()?;
+        let feed_id = repo::insert_feed(
+            &tx,
+            &title,
+            feed_url.as_str(),
+            parsed.site_url.as_deref(),
+            folder_id,
+        )?;
+        for article in &parsed.articles {
+            repo::upsert_article(&tx, feed_id, article)?;
+        }
+        repo::mark_feed_synced(&tx, feed_id, None, None)?;
+        tx.commit()?;
+        repo::get_feed(conn, feed_id)
+    })
+}
+
+/// Starts the background refresh loop. Runs until the app exits.
+pub fn spawn_scheduler(app: AppHandle, db: Arc<Db>, guard: Arc<SyncGuard>) {
+    tauri::async_runtime::spawn(async move {
+        // Skip the first tick: `interval` fires immediately, and a sync racing
+        // the window's first paint makes launch feel slower than it is.
+        let mut ticker = tokio::time::interval(INTERVAL);
+        ticker.tick().await;
+
+        loop {
+            ticker.tick().await;
+            refresh_all(app.clone(), db.clone(), guard.clone()).await;
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_guard_admits_one_sync_at_a_time() {
+        let guard = Arc::new(SyncGuard::default());
+        let first = guard.try_acquire();
+        assert!(first.is_some());
+        assert!(guard.try_acquire().is_none(), "a second sync must be refused");
+
+        drop(first);
+        assert!(guard.try_acquire().is_some(), "the guard clears on drop");
+    }
+}

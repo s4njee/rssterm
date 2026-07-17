@@ -66,8 +66,11 @@ export interface ArticleFull {
   isSaved: boolean;
 }
 
-/** Counts for the top bar, sidebar and status bar. Derived in SQL, never
- *  counted client-side. */
+/**
+ * Counts for the top bar filters and status bar. Derived in SQL, never counted
+ * client-side. Per-feed and per-folder counts live on `Feed`/`Folder` — one
+ * source per number, so the sidebar and top bar cannot disagree.
+ */
 export interface UnreadSummary {
   /** Total unread across all feeds. */
   total: number;
@@ -75,10 +78,6 @@ export interface UnreadSummary {
   starred: number;
   /** Total saved for later. */
   saved: number;
-  /** feedId -> unread count. */
-  perFeed: Record<number, number>;
-  /** folderId -> unread count. */
-  perFolder: Record<number, number>;
 }
 
 export interface ImportReport {

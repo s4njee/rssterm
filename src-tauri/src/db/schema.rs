@@ -1,0 +1,116 @@
+//! Schema migrations.
+//!
+//! Migrations are applied in order and tracked with SQLite's `user_version`
+//! pragma. To change the schema, append a new entry to `MIGRATIONS` — never
+//! edit an existing one, since shipped databases have already applied it.
+
+use rusqlite::Connection;
+
+use crate::error::Result;
+
+const MIGRATIONS: &[&str] = &[
+    // v1 — initial schema
+    r#"
+    CREATE TABLE folders (
+        id         INTEGER PRIMARY KEY,
+        name       TEXT NOT NULL UNIQUE,
+        collapsed  INTEGER NOT NULL DEFAULT 0,
+        sort_order INTEGER NOT NULL DEFAULT 0
+    );
+
+    CREATE TABLE feeds (
+        id             INTEGER PRIMARY KEY,
+        folder_id      INTEGER REFERENCES folders(id) ON DELETE SET NULL,
+        title          TEXT NOT NULL,
+        feed_url       TEXT NOT NULL UNIQUE,
+        site_url       TEXT,
+        etag           TEXT,
+        last_modified  TEXT,
+        last_synced_at INTEGER,
+        last_error     TEXT,
+        sort_order     INTEGER NOT NULL DEFAULT 0
+    );
+
+    CREATE TABLE articles (
+        id           INTEGER PRIMARY KEY,
+        feed_id      INTEGER NOT NULL REFERENCES feeds(id) ON DELETE CASCADE,
+        guid         TEXT NOT NULL,
+        title        TEXT NOT NULL,
+        url          TEXT,
+        author       TEXT,
+        published_at INTEGER,
+        content_html TEXT,
+        summary      TEXT,
+        is_read      INTEGER NOT NULL DEFAULT 0,
+        is_starred   INTEGER NOT NULL DEFAULT 0,
+        is_saved     INTEGER NOT NULL DEFAULT 0,
+        created_at   INTEGER NOT NULL,
+        UNIQUE (feed_id, guid)
+    );
+
+    CREATE INDEX idx_articles_feed_unread ON articles (feed_id, is_read);
+    CREATE INDEX idx_articles_published ON articles (published_at DESC);
+    CREATE INDEX idx_articles_starred ON articles (is_starred) WHERE is_starred = 1;
+    CREATE INDEX idx_articles_saved ON articles (is_saved) WHERE is_saved = 1;
+
+    -- Small key/value bag for UI state that should survive a restart
+    -- (active filter, selected article, window geometry).
+    CREATE TABLE ui_state (
+        key   TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+    );
+    "#,
+];
+
+/// Bring `conn` up to the latest schema version. Safe to call on every launch.
+pub fn migrate(conn: &Connection) -> Result<()> {
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    let current = version as usize;
+
+    for (index, migration) in MIGRATIONS.iter().enumerate().skip(current) {
+        let tx = conn.unchecked_transaction()?;
+        tx.execute_batch(migration)?;
+        // `user_version` does not accept a bind parameter.
+        tx.pragma_update(None, "user_version", (index + 1) as i64)?;
+        tx.commit()?;
+    }
+
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn migrates_from_empty() {
+        let conn = Connection::open_in_memory().unwrap();
+        migrate(&conn).unwrap();
+
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, MIGRATIONS.len() as i64);
+
+        // Tables exist and are queryable.
+        for table in ["folders", "feeds", "articles", "ui_state"] {
+            conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| {
+                r.get::<_, i64>(0)
+            })
+            .unwrap_or_else(|e| panic!("table {table} missing: {e}"));
+        }
+    }
+
+    #[test]
+    fn migrate_is_idempotent() {
+        let conn = Connection::open_in_memory().unwrap();
+        migrate(&conn).unwrap();
+        migrate(&conn).unwrap();
+        migrate(&conn).unwrap();
+
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, MIGRATIONS.len() as i64);
+    }
+}

@@ -1,14 +1,75 @@
-// Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-#[tauri::command]
-fn greet(name: &str) -> String {
-    format!("Hello, {}! You've been greeted from Rust!", name)
+pub mod commands;
+pub mod db;
+pub mod error;
+pub mod models;
+pub mod opml;
+pub mod sync;
+
+use std::sync::Arc;
+
+use db::Db;
+use sync::SyncGuard;
+
+/// Shared state for the Tauri commands.
+pub struct AppState {
+    pub db: Arc<Db>,
+    pub sync_guard: Arc<SyncGuard>,
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![greet])
+        .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            use tauri::Manager;
+
+            let dir = app.path().app_data_dir()?;
+            let db = Arc::new(Db::open(&dir.join("rssterm.db"))?);
+
+            // The design seed is a development affordance only: it must never
+            // be reachable from a release build, where an empty database is the
+            // correct first-run state.
+            #[cfg(debug_assertions)]
+            if std::env::var("RSSTERM_SEED").is_ok() {
+                db.with(db::seed::seed)?;
+            }
+
+            let sync_guard = Arc::new(SyncGuard::default());
+            app.manage(AppState {
+                db: db.clone(),
+                sync_guard: sync_guard.clone(),
+            });
+
+            sync::spawn_scheduler(app.handle().clone(), db, sync_guard);
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::list_folders,
+            commands::list_feeds,
+            commands::unread_summary,
+            commands::list_articles,
+            commands::get_article,
+            commands::set_read,
+            commands::mark_filter_read,
+            commands::toggle_star,
+            commands::toggle_saved,
+            commands::create_folder,
+            commands::set_folder_collapsed,
+            commands::rename_folder,
+            commands::delete_folder,
+            commands::add_feed,
+            commands::remove_feed,
+            commands::rename_feed,
+            commands::move_feed,
+            commands::refresh_all,
+            commands::refresh_feed,
+            commands::import_opml,
+            commands::export_opml,
+            commands::get_ui_state,
+            commands::set_ui_state,
+            commands::open_in_browser,
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
