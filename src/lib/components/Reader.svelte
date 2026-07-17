@@ -1,0 +1,142 @@
+<script lang="ts">
+  import ActionChips from "./ActionChips.svelte";
+  import ArticleBody from "./ArticleBody.svelte";
+  import { readingTime, relativeTime } from "../time";
+  import type { ArticleFull } from "../types";
+
+  interface Props {
+    article: ArticleFull | null;
+    loading: boolean;
+    nowMs: number;
+    onStar: () => void;
+    onToggleRead: () => void;
+    onSave: () => void;
+    onOpen: () => void;
+    onLinkClick: (url: string) => void;
+  }
+
+  let { article, loading, nowMs, onStar, onToggleRead, onSave, onOpen, onLinkClick }: Props =
+    $props();
+
+  /** `calm-interfaces.md` — the breadcrumb's file-ish tail. */
+  function slug(title: string): string {
+    const base = title
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "")
+      .split("-")
+      .slice(0, 3)
+      .join("-");
+    return `${base || "article"}.md`;
+  }
+
+  let breadcrumb = $derived(
+    article ? [article.feedTitle, article.folderName, slug(article.title)].filter(Boolean).join(" / ") : "",
+  );
+  let byline = $derived(
+    article
+      ? [
+          article.author ? `@${article.author}` : null,
+          readingTime(article.contentHtml),
+          article.publishedAt ? `${relativeTime(article.publishedAt, nowMs)} ago` : null,
+        ].filter(Boolean)
+      : [],
+  );
+  let bodyHtml = $derived(article?.contentHtml || article?.summary || "");
+</script>
+
+<article class="reader scroll">
+  {#if loading}
+    <div class="placeholder">loading…</div>
+  {:else if !article}
+    <div class="placeholder">no article selected — j/k to navigate, enter to read</div>
+  {:else}
+    <div class="content">
+      <div class="breadcrumb">{breadcrumb}</div>
+
+      {#if article.folderName}
+        <div class="kicker"># {article.folderName.toUpperCase()}</div>
+      {/if}
+
+      <h1>{article.title}</h1>
+
+      {#if byline.length}
+        <div class="byline">
+          {#each byline as part, i}
+            {#if i > 0}<span aria-hidden="true">·</span>{/if}
+            <span class:author={i === 0 && !!article.author}>{part}</span>
+          {/each}
+        </div>
+      {/if}
+
+      <ActionChips {article} {onStar} {onToggleRead} {onSave} {onOpen} />
+
+      {#if bodyHtml}
+        <ArticleBody html={bodyHtml} {onLinkClick} />
+      {:else}
+        <div class="placeholder inline">
+          this feed provides no content — press [o] to open the original
+        </div>
+      {/if}
+    </div>
+  {/if}
+</article>
+
+<style>
+  .reader {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .content {
+    padding: 40px 56px 80px;
+    max-width: var(--reader-max-w);
+  }
+
+  .breadcrumb {
+    color: var(--text-faint);
+    font-size: var(--fs-ui);
+    margin-bottom: 22px;
+    word-break: break-word;
+  }
+
+  .kicker {
+    color: var(--accent);
+    font-size: var(--fs-ui);
+    letter-spacing: 0.08em;
+    margin-bottom: 14px;
+  }
+
+  h1 {
+    margin: 0 0 18px;
+    font-weight: 700;
+    font-size: 30px;
+    line-height: 1.25;
+    letter-spacing: -0.02em;
+    color: var(--text-strong);
+    text-wrap: pretty;
+  }
+
+  .byline {
+    font-size: 12.5px;
+    color: var(--text-muted);
+    margin-bottom: 26px;
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  .byline .author {
+    color: var(--text-secondary);
+  }
+
+  .placeholder {
+    padding: 40px 56px;
+    color: var(--text-dim);
+    font-size: var(--fs-list);
+  }
+
+  .placeholder.inline {
+    padding: 0;
+  }
+</style>
