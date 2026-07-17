@@ -38,10 +38,21 @@
   let listEl: HTMLDivElement | undefined = $state();
   let searchEl: HTMLInputElement | undefined = $state();
 
-  /** Focus follows the store's search state so `/` can drive it from anywhere. */
+  /**
+   * Focus follows the store's search state so `/` can drive it from anywhere.
+   *
+   * The focus is deferred a task: `/` opens search from a keydown handler, and
+   * focusing the input while that keystroke is still being dispatched lets the
+   * "/" itself land in the box as text — preventDefault on the keydown does not
+   * stop it once focus has moved. Waiting until the keystroke is fully consumed
+   * gives an empty box.
+   */
   $effect(() => {
-    if (searchActive) searchEl?.focus();
-    else if (document.activeElement === searchEl) searchEl?.blur();
+    if (searchActive) {
+      const timer = setTimeout(() => searchEl?.focus(), 0);
+      return () => clearTimeout(timer);
+    }
+    if (document.activeElement === searchEl) searchEl?.blur();
   });
 
   /**

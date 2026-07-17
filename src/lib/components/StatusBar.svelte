@@ -6,9 +6,11 @@
     /** 1-based index of the selected article, or 0 when nothing is selected. */
     position: number;
     total: number;
+    /** Transient message; replaces the keybind legend while set. */
+    status?: string | null;
   }
 
-  let { mode, position, total }: Props = $props();
+  let { mode, position, total, status = null }: Props = $props();
 
   const legend = [
     { key: "j/k", label: "move" },
@@ -23,9 +25,14 @@
   <span class="mode" class:insert={mode === "INSERT"}>{mode}</span>
   <span>{position} of {total}</span>
   <div class="spacer"></div>
-  {#each legend as item (item.key)}
-    <span><span class="key">{item.key}</span> {item.label}</span>
-  {/each}
+
+  {#if status}
+    <span class="status">{status}</span>
+  {:else}
+    {#each legend as item (item.key)}
+      <span><span class="key">{item.key}</span> {item.label}</span>
+    {/each}
+  {/if}
 </footer>
 
 <style>
@@ -52,6 +59,13 @@
 
   .key {
     color: var(--text-secondary);
+  }
+
+  .status {
+    color: var(--error);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .spacer {

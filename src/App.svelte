@@ -1,100 +1,183 @@
 <script lang="ts">
+  import AddFeedModal from "./lib/components/AddFeedModal.svelte";
   import ArticleList from "./lib/components/ArticleList.svelte";
+  import ContextMenu, { type MenuItem } from "./lib/components/ContextMenu.svelte";
+  import HelpOverlay from "./lib/components/HelpOverlay.svelte";
+  import NarrowLayout from "./lib/components/NarrowLayout.svelte";
   import Reader from "./lib/components/Reader.svelte";
   import Sidebar from "./lib/components/Sidebar.svelte";
-  import StatusBar, { type VimMode } from "./lib/components/StatusBar.svelte";
+  import StatusBar from "./lib/components/StatusBar.svelte";
   import TopBar from "./lib/components/TopBar.svelte";
-  import * as fixture from "./lib/fixture";
-  import { filterLabel } from "./lib/filter";
-  import type { Filter } from "./lib/types";
+  import { installKeyboard } from "./lib/keyboard";
+  import { AppStore } from "./lib/store.svelte";
+  import type { Feed, Folder } from "./lib/types";
 
-  // NOTE: shell scaffolding (tasks.md E1.3) — state is local and fed by the
-  // design fixture. E4/E5 replace this with the stores + Tauri API.
-  let folders = $state(fixture.folders);
-  let feeds = $state(fixture.feeds);
-  let articles = $state(fixture.articles);
-  let summary = $state(fixture.unreadSummary);
-  let activeFilter = $state<Filter>({ kind: "all" });
-  let selectedId = $state<number | null>(fixture.calmInterfaces.id);
-  let searchQuery = $state("");
-  let searchActive = $state(false);
-  let mode = $state<VimMode>("NORMAL");
+  const store = new AppStore();
 
-  /** Drives every relative timestamp; ticking it re-renders "18m" -> "19m". */
-  let nowMs = $state(Date.now());
+  /** Below this the three panes stop fitting and the mobile design takes over. */
+  const NARROW_QUERY = "(max-width: 899px)";
+  let narrow = $state(window.matchMedia(NARROW_QUERY).matches);
+
+  let menu = $state<{ x: number; y: number; items: MenuItem[] } | null>(null);
+
   $effect(() => {
-    const id = setInterval(() => (nowMs = Date.now()), 30_000);
-    return () => clearInterval(id);
+    void store.init();
+    const uninstallKeyboard = installKeyboard(store);
+
+    const media = window.matchMedia(NARROW_QUERY);
+    const onChange = (e: MediaQueryListEvent) => (narrow = e.matches);
+    media.addEventListener("change", onChange);
+
+    // Re-renders every relative timestamp ("18m" -> "19m", "synced 4m ago").
+    const tick = setInterval(() => (store.nowMs = Date.now()), 30_000);
+
+    return () => {
+      uninstallKeyboard();
+      media.removeEventListener("change", onChange);
+      clearInterval(tick);
+      store.destroy();
+    };
   });
 
-  let scope = $derived(filterLabel(activeFilter, feeds, folders));
-  let position = $derived(
-    selectedId === null ? 0 : articles.findIndex((a) => a.id === selectedId) + 1,
-  );
-  let currentArticle = $derived(
-    selectedId === fixture.calmInterfaces.id ? fixture.calmInterfaces : null,
-  );
+  function feedMenu(feed: Feed, x: number, y: number) {
+    menu = {
+      x,
+      y,
+      items: [
+        { label: "refresh", action: () => void store.refresh() },
+        {
+          label: "rename…",
+          action: () => {
+            const title = window.prompt("feed name", feed.title);
+            if (title?.trim()) void store.renameFeed(feed.id, title.trim());
+          },
+        },
+        ...store.folders
+          .filter((folder) => folder.id !== feed.folderId)
+          .map((folder) => ({
+            label: `move to ${folder.name}`,
+            action: () => void store.moveFeed(feed.id, folder.id),
+          })),
+        ...(feed.folderId !== null
+          ? [{ label: "move out of folder", action: () => void store.moveFeed(feed.id, null) }]
+          : []),
+        {
+          label: "unsubscribe",
+          danger: true,
+          action: () => {
+            // Removing a feed deletes its articles, so it gets a confirmation.
+            if (window.confirm(`Unsubscribe from ${feed.title} and delete its articles?`)) {
+              void store.removeFeed(feed.id);
+            }
+          },
+        },
+      ],
+    };
+  }
 
-  function toggleFolder(id: number) {
-    folders = folders.map((f) => (f.id === id ? { ...f, collapsed: !f.collapsed } : f));
+  function folderMenu(folder: Folder, x: number, y: number) {
+    menu = {
+      x,
+      y,
+      items: [
+        {
+          label: "rename…",
+          action: () => {
+            const name = window.prompt("folder name", folder.name);
+            if (name?.trim()) void store.renameFolder(folder.id, name.trim());
+          },
+        },
+        {
+          label: "delete folder",
+          danger: true,
+          action: () => {
+            if (window.confirm(`Delete ${folder.name}? Its feeds are kept, without a folder.`)) {
+              void store.deleteFolder(folder.id);
+            }
+          },
+        },
+      ],
+    };
   }
 </script>
 
-<div class="app">
-  <TopBar
-    unread={summary.total}
-    syncing={false}
-    lastSyncedAt={Math.floor(Date.now() / 1000) - 240}
-    {nowMs}
-    onRefresh={() => {}}
-    onAddFeed={() => {}}
-  />
-
-  <div class="panes">
-    <Sidebar
-      {folders}
-      {feeds}
-      {summary}
-      {activeFilter}
-      onSelectFilter={(f) => (activeFilter = f)}
-      onToggleFolder={toggleFolder}
+{#if narrow}
+  <NarrowLayout {store} />
+{:else}
+  <div class="app">
+    <TopBar
+      unread={store.summary.total}
+      syncing={store.syncing}
+      lastSyncedAt={store.lastSyncedAt}
+      nowMs={store.nowMs}
+      onRefresh={() => void store.refresh()}
+      onAddFeed={() => (store.addFeedOpen = true)}
     />
 
-    <ArticleList
-      {articles}
-      {scope}
-      {selectedId}
-      {searchQuery}
-      {searchActive}
-      loading={false}
-      {nowMs}
-      onSelect={(id) => (selectedId = id)}
-      onSearchInput={(q) => (searchQuery = q)}
-      onSearchFocus={() => {
-        searchActive = true;
-        mode = "INSERT";
-      }}
-      onSearchBlur={() => {
-        searchActive = false;
-        mode = "NORMAL";
-      }}
-      onLoadMore={() => {}}
-    />
+    <div class="panes">
+      <Sidebar
+        folders={store.folders}
+        feeds={store.feeds}
+        summary={store.summary}
+        activeFilter={store.activeFilter}
+        onSelectFilter={(filter) => store.setFilter(filter)}
+        onToggleFolder={(id) => void store.toggleFolder(id)}
+        onFeedMenu={feedMenu}
+        onFolderMenu={folderMenu}
+      />
 
-    <Reader
-      article={currentArticle}
-      loading={false}
-      {nowMs}
-      onStar={() => {}}
-      onToggleRead={() => {}}
-      onSave={() => {}}
-      onOpen={() => {}}
-      onLinkClick={() => {}}
+      <ArticleList
+        articles={store.articles}
+        scope={store.scope}
+        selectedId={store.selectedId}
+        searchQuery={store.searchQuery}
+        searchActive={store.searchActive}
+        loading={store.loadingList}
+        nowMs={store.nowMs}
+        onSelect={(id) => void store.select(id)}
+        onSearchInput={(query) => store.setSearch(query)}
+        onSearchFocus={() => store.focusSearch()}
+        onSearchBlur={() => store.blurSearch()}
+        onLoadMore={() => store.loadMore()}
+      />
+
+      <Reader
+        article={store.currentArticle}
+        loading={store.loadingArticle}
+        nowMs={store.nowMs}
+        onStar={() => void store.toggleStar()}
+        onToggleRead={() => void store.toggleRead()}
+        onSave={() => void store.toggleSaved()}
+        onOpen={() => void store.openCurrent()}
+        onLinkClick={(url) => void store.openUrl(url)}
+      />
+    </div>
+
+    <StatusBar
+      mode={store.mode}
+      position={store.position}
+      total={store.total}
+      status={store.status}
     />
   </div>
+{/if}
 
-  <StatusBar {mode} {position} total={summary.total} />
-</div>
+{#if store.helpOpen}
+  <HelpOverlay onClose={() => (store.helpOpen = false)} />
+{/if}
+
+{#if store.addFeedOpen}
+  <AddFeedModal
+    folders={store.folders}
+    onSubmit={(url, folderId) => store.addFeed(url, folderId)}
+    onCreateFolder={(name) => store.createFolder(name)}
+    onClose={() => (store.addFeedOpen = false)}
+  />
+{/if}
+
+{#if menu}
+  <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => (menu = null)} />
+{/if}
 
 <style>
   .app {

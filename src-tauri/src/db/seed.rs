@@ -121,6 +121,11 @@ pub fn seed(conn: &Connection) -> Result<()> {
             }
         }
 
+        // Mark the feed synced. Its example.com URL will never resolve, so
+        // without this every launch would fire a doomed refresh and paint the
+        // sidebar with error glyphs the design does not have.
+        repo::mark_feed_synced(conn, feed_id, None, None)?;
+
         // Filler to reach the handoff's per-feed unread count. Always older
         // than the headline articles so the top of the list still matches.
         let unread_headlines = headline.iter().filter(|h| !h.3).count();

@@ -5,13 +5,26 @@
   interface Props {
     folders: Folder[];
     feeds: Feed[];
+    /** Totals for the filter rows. Per-feed/folder counts live on the rows. */
     summary: UnreadSummary;
     activeFilter: Filter;
     onSelectFilter: (filter: Filter) => void;
     onToggleFolder: (id: number) => void;
+    /** Right-click on a feed row (E8.2). Optional so the mobile sheet can omit it. */
+    onFeedMenu?: (feed: Feed, x: number, y: number) => void;
+    onFolderMenu?: (folder: Folder, x: number, y: number) => void;
   }
 
-  let { folders, feeds, summary, activeFilter, onSelectFilter, onToggleFolder }: Props = $props();
+  let {
+    folders,
+    feeds,
+    summary,
+    activeFilter,
+    onSelectFilter,
+    onToggleFolder,
+    onFeedMenu = () => {},
+    onFolderMenu = () => {},
+  }: Props = $props();
 
   const feedsIn = (folderId: number) => feeds.filter((f) => f.folderId === folderId);
   /** Feeds the user never filed into a folder; rendered after the folders. */
@@ -31,49 +44,51 @@
 
   <div class="section-label feeds-label">FEEDS</div>
 
+  {#snippet feedRow(feed: Feed)}
+    {@const selected = filterEquals(activeFilter, { kind: "feed", id: feed.id })}
+    <button
+      class="feed-row"
+      class:selected
+      class:has-unread={feed.unreadCount > 0}
+      onclick={() => onSelectFilter({ kind: "feed", id: feed.id })}
+      title={feed.lastError ? `${feed.title} — ${feed.lastError}` : feed.title}
+      oncontextmenu={(event) => {
+        event.preventDefault();
+        onFeedMenu(feed, event.clientX, event.clientY);
+      }}
+    >
+      <span class="connector" class:accent={feed.unreadCount > 0} aria-hidden="true">›</span>
+      <span class="name">{feed.title}</span>
+      {#if feed.lastError}
+        <span class="error-glyph" aria-label="sync failed">!</span>
+      {/if}
+      <span class="count" class:accent={feed.unreadCount > 0}>{feed.unreadCount}</span>
+    </button>
+  {/snippet}
+
   {#each folders as folder (folder.id)}
-    {@const folderUnread = summary.perFolder[folder.id] ?? 0}
-    <button class="folder-row" onclick={() => onToggleFolder(folder.id)}>
+    <button
+      class="folder-row"
+      onclick={() => onToggleFolder(folder.id)}
+      oncontextmenu={(event) => {
+        event.preventDefault();
+        onFolderMenu(folder, event.clientX, event.clientY);
+      }}
+    >
       <span class="chevron" aria-hidden="true">{folder.collapsed ? "▸" : "▾"}</span>
       <span class="name">{folder.name}</span>
-      <span class="count">{folderUnread}</span>
+      <span class="count">{folder.unreadCount}</span>
     </button>
 
     {#if !folder.collapsed}
       {#each feedsIn(folder.id) as feed (feed.id)}
-        {@const unread = summary.perFeed[feed.id] ?? 0}
-        {@const selected = filterEquals(activeFilter, { kind: "feed", id: feed.id })}
-        <button
-          class="feed-row"
-          class:selected
-          class:has-unread={unread > 0}
-          onclick={() => onSelectFilter({ kind: "feed", id: feed.id })}
-          title={feed.lastError ?? feed.title}
-        >
-          <span class="connector" class:accent={unread > 0} aria-hidden="true">›</span>
-          <span class="name">{feed.title}</span>
-          {#if feed.lastError}
-            <span class="error-glyph" title={feed.lastError}>!</span>
-          {/if}
-          <span class="count" class:accent={unread > 0}>{unread}</span>
-        </button>
+        {@render feedRow(feed)}
       {/each}
     {/if}
   {/each}
 
   {#each looseFeeds as feed (feed.id)}
-    {@const unread = summary.perFeed[feed.id] ?? 0}
-    {@const selected = filterEquals(activeFilter, { kind: "feed", id: feed.id })}
-    <button
-      class="feed-row"
-      class:selected
-      class:has-unread={unread > 0}
-      onclick={() => onSelectFilter({ kind: "feed", id: feed.id })}
-    >
-      <span class="connector" class:accent={unread > 0} aria-hidden="true">›</span>
-      <span class="name">{feed.title}</span>
-      <span class="count" class:accent={unread > 0}>{unread}</span>
-    </button>
+    {@render feedRow(feed)}
   {/each}
 
   {#if feeds.length === 0}
