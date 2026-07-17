@@ -235,7 +235,12 @@ Checked against the running `.app`, not just tests:
 | Keyboard | `j/k/enter/o/s/m/a` on the app; `?`, `/`, `esc` verified via real key events |
 | Per-feed error isolation | Seed's dead `example.com` feeds show `!`; the 3 real feeds sync fine alongside |
 | Narrow layout | Resized under 900px and back; filter + selection preserved both ways |
+| Search | `/` then `rust` → `$ grep rust`, 10 hits across `all`, matching title *and* feed name |
+| Feed context menu | `move to dev` moved Rust Blog and recomputed the folder count 18 → 26 |
 | OPML export | File ▸ Export wrote valid OPML 2.0 with folders nested, loose feeds at top |
+| OPML import | Re-imported that file: 11 feeds unchanged, 0 duplicate URLs, no duplicated folders |
+| Restart | Restored filter, selection and window size; feeds picked up new articles on launch |
+| Pagination | 2,524-article feed: opened at 200 rows, scrolling paged 200 → 400 → 600, `j` reached 401 |
 | Automated | 65 Rust tests, `cargo fmt --check`, `cargo clippy` (0), `svelte-check` (0), `cargo audit` (0 vulns) |
 
 ### Bugs this verification caught
