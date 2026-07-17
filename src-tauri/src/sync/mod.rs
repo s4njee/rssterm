@@ -14,13 +14,15 @@ use url::Url;
 use crate::db::{repo, Db};
 use crate::error::{AppError, Result};
 use crate::models::{events, Feed, SyncErrorEvent, SyncFeedUpdated, SyncFinished};
+use crate::settings;
 
 /// Feeds fetched at once. Enough to make a refresh feel instant on a normal
 /// subscription list without opening a connection per feed.
 const CONCURRENCY: usize = 6;
 
-/// How often feeds refresh on their own.
-pub const INTERVAL: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+/// How often the scheduler wakes to check whether a sync is due. This is not
+/// the sync interval — that is a user setting. See [`spawn_scheduler`].
+const SCHEDULER_TICK: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// Guards against overlapping syncs — a second refresh while one is running
 /// would double the requests and race on the same rows for no benefit.
@@ -274,15 +276,32 @@ pub async fn add_feed(db: &Db, input: &str, folder_id: Option<i64>) -> Result<Fe
 }
 
 /// Starts the background refresh loop. Runs until the app exits.
+///
+/// Polls on a fixed tick and compares the elapsed time against the *currently
+/// configured* interval, rather than sleeping for the interval itself. That way
+/// changing 3h to 5m in settings takes effect within a minute instead of up to
+/// three hours later, and "manual only" takes effect immediately — all without
+/// a channel to signal the loop.
 pub fn spawn_scheduler(app: AppHandle, db: Arc<Db>, guard: Arc<SyncGuard>) {
     tauri::async_runtime::spawn(async move {
-        // Skip the first tick: `interval` fires immediately, and a sync racing
-        // the window's first paint makes launch feel slower than it is.
-        let mut ticker = tokio::time::interval(INTERVAL);
+        let mut ticker = tokio::time::interval(SCHEDULER_TICK);
+        // `interval` fires immediately; a sync racing the window's first paint
+        // makes launch feel slower than it is.
         ticker.tick().await;
+        let mut last_run = tokio::time::Instant::now();
 
         loop {
             ticker.tick().await;
+
+            let settings = db.with(settings::load).unwrap_or_default();
+            let Some(interval) = settings.sync_interval() else {
+                continue; // manual only
+            };
+            if last_run.elapsed() < interval {
+                continue;
+            }
+
+            last_run = tokio::time::Instant::now();
             // Scheduled, so feeds in backoff are left alone.
             refresh_all(app.clone(), db.clone(), guard.clone(), false).await;
         }

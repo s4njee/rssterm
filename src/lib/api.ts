@@ -10,6 +10,8 @@ import type {
   Filter,
   Folder,
   ImportReport,
+  Settings,
+  SettingsSaved,
   UnreadSummary,
 } from "./types";
 
@@ -126,6 +128,14 @@ export const refreshFeed = (id: number) => invoke<void>("refresh_feed", { id });
 export const importOpml = (path: string) => invoke<ImportReport>("import_opml", { path });
 
 export const exportOpml = () => invoke<string>("export_opml");
+
+/* ---- settings ---- */
+
+export const getSettings = () => invoke<Settings>("get_settings");
+
+/** Saves and applies retention immediately; reports what was actually stored. */
+export const setSettings = (settings: Settings) =>
+  invoke<SettingsSaved>("set_settings", { settings });
 
 /* ---- misc ---- */
 

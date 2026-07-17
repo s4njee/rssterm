@@ -80,6 +80,25 @@ export interface UnreadSummary {
   saved: number;
 }
 
+/**
+ * User settings. Mirrors `src-tauri/src/settings.rs`.
+ *
+ * Two knobs on purpose — see that file for the bar a third has to clear.
+ */
+export interface Settings {
+  /** Minutes between background syncs. 0 = only when asked. */
+  syncIntervalMinutes: number;
+  /** Days to keep a read article. 0 = keep everything. */
+  retentionDays: number;
+}
+
+/** The result of saving: what was stored, and what it deleted. */
+export interface SettingsSaved {
+  /** May differ from what was sent — the backend clamps to known choices. */
+  settings: Settings;
+  pruned: number;
+}
+
 export interface ImportReport {
   feedsAdded: number;
   feedsSkipped: number;
@@ -118,3 +137,26 @@ export const OPML_EVENTS = {
   imported: "opml:imported",
   error: "opml:error",
 } as const;
+
+/** The app menu's Settings… item (⌘,) asks the frontend to open the prompt. */
+export const SETTINGS_EVENTS = {
+  open: "settings:open",
+} as const;
+
+/** The choices the backend accepts; anything else is clamped. Keep in sync
+ *  with `SYNC_INTERVAL_CHOICES` / `RETENTION_CHOICES` in settings.rs. */
+export const SYNC_INTERVAL_CHOICES: Array<{ value: number; label: string }> = [
+  { value: 5, label: "5m" },
+  { value: 15, label: "15m" },
+  { value: 30, label: "30m" },
+  { value: 60, label: "1h" },
+  { value: 180, label: "3h" },
+  { value: 0, label: "manual only" },
+];
+
+export const RETENTION_CHOICES: Array<{ value: number; label: string }> = [
+  { value: 30, label: "30d" },
+  { value: 90, label: "90d" },
+  { value: 365, label: "1y" },
+  { value: 0, label: "forever" },
+];

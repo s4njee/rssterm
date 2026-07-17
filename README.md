@@ -15,10 +15,13 @@ Built with **Rust + Tauri 2** and **Svelte 5**.
 - **Star**, **save for later**, and read/unread with live unread counts.
 - **Search** across article titles and feed names, and an `--unread` filter.
 - **OPML import/export** for moving in and out.
-- **Background sync** every 15 minutes, with conditional GETs so unchanged
-  feeds cost one 304, and backoff for feeds that keep failing.
-- **Bounded storage** — read articles older than 90 days are pruned at launch.
-  Starred and saved ones are kept forever.
+- **Background sync** on a configurable interval (default 15 minutes), with
+  conditional GETs so unchanged feeds cost one 304, and backoff for feeds that
+  keep failing.
+- **Bounded storage** — read articles are pruned past a retention window
+  (default 90 days). Starred, saved and unread ones are kept regardless.
+- **Two settings**, and only two. See `src-tauri/src/settings.rs` for the bar a
+  third has to clear.
 - Feed HTML is **sanitized in Rust before it is stored**, so no third-party
   script ever reaches the webview.
 
@@ -38,6 +41,7 @@ Built with **Rust + Tauri 2** and **Svelte 5**.
 | `u` | show unread only |
 | `r` | refresh all feeds |
 | `a` | add a feed |
+| `,` (or `⌘,`) | settings |
 | `/` | search |
 | `esc` | clear search / back |
 | `?` | help overlay |
@@ -93,7 +97,8 @@ src-tauri/src/        Rust backend
   db/                 schema, migrations, repository, dev seed
   sync/               fetch (conditional GET), parse, sanitize
   opml.rs             OPML import/export
-  menu.rs             native menu (File > Import/Export OPML)
+  settings.rs         the two settings, and the bar for a third
+  menu.rs             native menu (Settings, Import/Export OPML)
 design/               the original design handoff — reference only
 ```
 

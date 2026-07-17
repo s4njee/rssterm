@@ -16,6 +16,11 @@ use crate::{opml, AppState};
 
 pub const IMPORT_OPML: &str = "import_opml";
 pub const EXPORT_OPML: &str = "export_opml";
+pub const SETTINGS: &str = "settings";
+
+/// Asks the frontend to open the settings prompt. The menu item exists because
+/// ⌘, is where every macOS user looks first; `,` in the app does the same thing.
+pub const OPEN_SETTINGS: &str = "settings:open";
 
 /// Emitted after an import so the UI can pick up the new feeds.
 pub const OPML_IMPORTED: &str = "opml:imported";
@@ -41,6 +46,8 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         true,
         &[
             &about,
+            &PredefinedMenuItem::separator(app)?,
+            &MenuItem::with_id(app, SETTINGS, "Settings…", true, Some("CmdOrCtrl+,"))?,
             &PredefinedMenuItem::separator(app)?,
             &PredefinedMenuItem::services(app, None)?,
             &PredefinedMenuItem::separator(app)?,
@@ -98,6 +105,10 @@ pub fn handle_event<R: Runtime>(app: &AppHandle<R>, id: &str) {
     match id {
         IMPORT_OPML => import(app.clone()),
         EXPORT_OPML => export(app.clone()),
+        // The prompt itself lives in the webview, so this only rings the bell.
+        SETTINGS => {
+            let _ = app.emit(OPEN_SETTINGS, ());
+        }
         _ => {}
     }
 }

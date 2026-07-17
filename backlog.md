@@ -71,12 +71,27 @@ These were defects or half-wired features, not new scope.
 
 ## P3 — Features with a real case
 
-- **F7 (M) Minimal settings, terminal-style.**
-  Two or three knobs have appeared already (sync interval, retention days) and
-  more will. Resist a settings *screen*; extend the existing `$ add` modal
-  pattern instead — a `$ set` prompt (`set interval 30m`, `set retention 90d`,
-  `set` alone lists current values). Storage is the existing `ui_state` table.
-  Hard cap: if a knob wouldn't be used weekly, it doesn't get added.
+- **F7 (M) Minimal settings, terminal-style.** ✅ **done**
+  A `$ set` prompt on `,` (and the app menu's ⌘,), in the same shape as `$ add`.
+  Exactly two settings — sync interval and retention — both of which were
+  hardcoded constants the user could not see. Values are picked from a fixed
+  list, not typed: with two settings and a handful of sensible answers, a list
+  is less code than a parser *and* less to learn than a syntax.
+
+  *The stated cap here was wrong and has been replaced.* "If a knob wouldn't be
+  used weekly, it doesn't get added" would have killed both of these — nobody
+  changes retention weekly — and settings are set-once by nature. The real bar,
+  now recorded in `settings.rs`: **the default must fail enough people to be
+  worth a permanent knob, a line of UI and a migration path, forever.** Both
+  qualify: 15-minute polling is wrong on a metered connection, and a 90-day
+  retention *deletes the user's articles*.
+
+  Two things the plan did not anticipate:
+  - Retention had to apply on save, not at next launch. A setting that appears
+    to do nothing until you restart is a setting people set twice.
+  - Because saving can delete articles, the prompt warns before a shrink and
+    the result reports the count ("pruned 5 old articles") rather than doing it
+    quietly.
 
 - **F8 (L) Full-text extraction, per-feed and opt-in.**
   The deliberate v1 gap that hurts most in practice: summary-only feeds (HN
@@ -145,8 +160,14 @@ not overlooked. Revisit only if the app's mission changes.
 
 ## Suggested next session
 
-P1 and P2 are done: every feature the backend implements now has a surface, the
-design's `--unread` copy is true, keyboard-first holds end to end, and storage
-is bounded. P3 is next, on demand — **F8 (full-text extraction)** is the one
-users will actually feel, and the only remaining item whose complexity is
-clearly earned.
+P1, P2 and F7 are done: every feature the backend implements has a surface, the
+design's `--unread` copy is true, keyboard-first holds end to end, storage is
+bounded, and the two constants that silently governed the app are now visible
+and changeable.
+
+**F8 (full-text extraction)** is next, on demand — the one users will actually
+feel, and the only remaining item whose complexity is clearly earned. F9 (dock
+badge) and F10 (signing) are both small and independent.
+
+Before adding a third setting, re-read the bar in `settings.rs`. The pressure
+to add "just one more" is exactly what the Not-doing list exists to resist.

@@ -17,10 +17,11 @@ import type {
   Filter,
   Folder,
   ImportReport,
+  Settings,
   SyncFinished,
   UnreadSummary,
 } from "./types";
-import { OPML_EVENTS, SYNC_EVENTS } from "./types";
+import { OPML_EVENTS, SETTINGS_EVENTS, SYNC_EVENTS } from "./types";
 
 /** Rows per page. Large enough that paging is rare, small enough to stay snappy. */
 const PAGE_SIZE = 200;
@@ -52,6 +53,8 @@ export class AppStore {
   searchActive = $state(false);
   helpOpen = $state(false);
   addFeedOpen = $state(false);
+  settingsOpen = $state(false);
+  settings = $state<Settings>({ syncIntervalMinutes: 15, retentionDays: 90 });
   /** The list header's `--unread` flag: hide articles already read. */
   unreadOnly = $state(false);
   /** Narrow layout only: which screen is showing. */
@@ -106,7 +109,7 @@ export class AppStore {
   /* ---- derived ---- */
 
   get mode(): VimMode {
-    return this.searchActive || this.addFeedOpen ? "INSERT" : "NORMAL";
+    return this.searchActive || this.addFeedOpen || this.settingsOpen ? "INSERT" : "NORMAL";
   }
 
   get scope(): string {
@@ -124,7 +127,11 @@ export class AppStore {
   async init() {
     await this.subscribeToSync();
     await this.restoreUiState();
-    await Promise.all([this.reloadCounts(), this.loadArticles({ reset: true })]);
+    await Promise.all([
+      this.loadSettings(),
+      this.reloadCounts(),
+      this.loadArticles({ reset: true }),
+    ]);
 
     if (this.selectedId !== null) await this.loadCurrentArticle(this.selectedId);
 
@@ -185,6 +192,11 @@ export class AppStore {
       }),
       await listen<string>(OPML_EVENTS.error, ({ payload }) => {
         this.notify(payload, { isError: true });
+      }),
+
+      // The app menu's Settings… (⌘,) — `,` in the app does the same thing.
+      await listen(SETTINGS_EVENTS.open, () => {
+        this.settingsOpen = true;
       }),
     );
   }
@@ -486,6 +498,37 @@ export class AppStore {
       await api.refreshAll();
     } catch (error) {
       this.fail(error);
+    }
+  }
+
+  /* ---- settings ---- */
+
+  private async loadSettings() {
+    try {
+      this.settings = await api.getSettings();
+    } catch (error) {
+      // Falling back to the defaults already in `settings` is better than
+      // refusing to open.
+      this.fail(error);
+    }
+  }
+
+  /**
+   * Saves settings. Throws so the prompt can show why and keep the values.
+   *
+   * Saving can delete articles (retention), so the result says how many went
+   * rather than letting it happen silently.
+   */
+  async saveSettings(settings: Settings) {
+    const saved = await api.setSettings(settings);
+    this.settings = saved.settings;
+
+    const parts = ["settings saved"];
+    if (saved.pruned > 0) parts.push(`pruned ${saved.pruned} old article${saved.pruned === 1 ? "" : "s"}`);
+    this.notify(parts.join(" · "));
+
+    if (saved.pruned > 0) {
+      await Promise.all([this.reloadCounts(), this.loadArticles({ reset: true })]);
     }
   }
 

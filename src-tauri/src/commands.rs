@@ -8,6 +8,7 @@ use crate::error::{AppError, Result};
 use crate::models::{
     ArticleFull, ArticleListItem, Feed, Filter, Folder, ImportReport, UnreadSummary,
 };
+use crate::settings::{self, Settings};
 use crate::{opml, sync, AppState};
 
 /// Pagination guard: a runaway `limit` would serialize the whole database
@@ -203,6 +204,44 @@ pub async fn export_opml(state: State<'_, AppState>) -> Result<String> {
         let folders = repo::list_folders(conn)?;
         let feeds = repo::list_feeds(conn)?;
         Ok(opml::build_opml(&folders, &feeds))
+    })
+}
+
+/* ---- settings ---- */
+
+/// What a save actually did, so the UI can report the consequence rather than
+/// silently deleting articles.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsSaved {
+    /// The stored values, which may differ from what was asked for.
+    pub settings: Settings,
+    pub pruned: usize,
+}
+
+#[tauri::command]
+pub async fn get_settings(state: State<'_, AppState>) -> Result<Settings> {
+    state.db.with(settings::load)
+}
+
+/// Saves settings and applies the retention change immediately.
+///
+/// Pruning here rather than at the next launch is the honest reading of
+/// "keep read articles for 30 days": the user has just said the older ones are
+/// not wanted, and a setting that appears to do nothing until you restart is a
+/// setting people will set twice.
+#[tauri::command]
+pub async fn set_settings(state: State<'_, AppState>, settings: Settings) -> Result<SettingsSaved> {
+    state.db.with(|conn| {
+        let saved = settings::save(conn, settings)?;
+        let pruned = match saved.retention() {
+            Some(days) => repo::prune_articles(conn, days)?,
+            None => 0,
+        };
+        Ok(SettingsSaved {
+            settings: saved,
+            pruned,
+        })
     })
 }
 

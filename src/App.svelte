@@ -5,6 +5,7 @@
   import HelpOverlay from "./lib/components/HelpOverlay.svelte";
   import NarrowLayout from "./lib/components/NarrowLayout.svelte";
   import Reader from "./lib/components/Reader.svelte";
+  import SettingsModal from "./lib/components/SettingsModal.svelte";
   import Sidebar from "./lib/components/Sidebar.svelte";
   import StatusBar from "./lib/components/StatusBar.svelte";
   import TopBar from "./lib/components/TopBar.svelte";
@@ -175,6 +176,14 @@
     onSubmit={(url, folderId) => store.addFeed(url, folderId)}
     onCreateFolder={(name) => store.createFolder(name)}
     onClose={() => (store.addFeedOpen = false)}
+  />
+{/if}
+
+{#if store.settingsOpen}
+  <SettingsModal
+    settings={store.settings}
+    onSave={(settings) => store.saveSettings(settings)}
+    onClose={() => (store.settingsOpen = false)}
   />
 {/if}
 

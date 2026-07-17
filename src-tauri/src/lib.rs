@@ -4,21 +4,13 @@ pub mod error;
 pub mod menu;
 pub mod models;
 pub mod opml;
+pub mod settings;
 pub mod sync;
 
 use std::sync::Arc;
 
 use db::Db;
 use sync::SyncGuard;
-
-/// How long a read article is kept before it is pruned at startup.
-///
-/// Fixed rather than configurable: a reader that quietly grows forever is a
-/// bug, and 90 days is far past when anyone re-reads a story they have already
-/// seen. Starred and saved articles are never pruned, which is what those flags
-/// are for. Exposed as a setting only if someone actually wants a different
-/// number (backlog F7).
-const RETENTION_DAYS: i64 = 90;
 
 /// Shared state for the Tauri commands.
 pub struct AppState {
@@ -49,11 +41,17 @@ pub fn run() {
 
             // Prune once per launch rather than on a timer: it is housekeeping,
             // not a feature, and a long-running window has nothing new to prune.
-            match db.with(|conn| db::repo::prune_articles(conn, RETENTION_DAYS)) {
-                Ok(0) => {}
-                Ok(pruned) => {
-                    println!("pruned {pruned} read articles older than {RETENTION_DAYS} days")
+            // Changing the setting prunes immediately, so this only catches
+            // articles that aged past the window while the app was closed.
+            let prune = db.with(|conn| {
+                match settings::load(conn)?.retention() {
+                    Some(days) => db::repo::prune_articles(conn, days),
+                    None => Ok(0), // keep forever
                 }
+            });
+            match prune {
+                Ok(0) => {}
+                Ok(pruned) => println!("pruned {pruned} read articles past the retention window"),
                 // Housekeeping must never stop the app from opening.
                 Err(error) => eprintln!("could not prune old articles: {error}"),
             }
@@ -93,6 +91,8 @@ pub fn run() {
             commands::refresh_feed,
             commands::import_opml,
             commands::export_opml,
+            commands::get_settings,
+            commands::set_settings,
             commands::get_ui_state,
             commands::set_ui_state,
             commands::open_in_browser,

@@ -48,6 +48,7 @@ export function installKeyboard(store: AppStore): () => void {
         event.preventDefault();
         store.clearSearch();
         store.addFeedOpen = false;
+        store.settingsOpen = false;
         (event.target as HTMLElement)?.blur?.();
       }
       return;
@@ -130,6 +131,12 @@ export function installKeyboard(store: AppStore): () => void {
         store.addFeedOpen = true;
         break;
 
+      case ",":
+        // Mirrors the app menu's ⌘, — this is the terminal-side door.
+        event.preventDefault();
+        store.settingsOpen = true;
+        break;
+
       case "/":
         // Without this the webview's own quick-find can steal the key.
         event.preventDefault();
@@ -181,6 +188,7 @@ export const KEYMAP: Array<{ key: string; label: string }> = [
   { key: "u", label: "show unread only" },
   { key: "r", label: "refresh feeds" },
   { key: "a", label: "add feed" },
+  { key: ",", label: "settings" },
   { key: "/", label: "search" },
   { key: "esc", label: "clear search / back" },
   { key: "?", label: "toggle this help" },
