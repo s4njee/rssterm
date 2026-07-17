@@ -33,28 +33,114 @@ struct SeedFeed {
 }
 
 const FEEDS: &[SeedFeed] = &[
-    SeedFeed { title: "hacker news", folder: "dev", unread: 12 },
-    SeedFeed { title: "github blog", folder: "dev", unread: 3 },
-    SeedFeed { title: "lobsters", folder: "dev", unread: 5 },
-    SeedFeed { title: "css-tricks", folder: "design", unread: 2 },
-    SeedFeed { title: "smashing mag", folder: "design", unread: 2 },
-    SeedFeed { title: "the verge", folder: "industry", unread: 24 },
-    SeedFeed { title: "ars technica", folder: "industry", unread: 8 },
-    SeedFeed { title: "stratechery", folder: "industry", unread: 1 },
+    SeedFeed {
+        title: "hacker news",
+        folder: "dev",
+        unread: 12,
+    },
+    SeedFeed {
+        title: "github blog",
+        folder: "dev",
+        unread: 3,
+    },
+    SeedFeed {
+        title: "lobsters",
+        folder: "dev",
+        unread: 5,
+    },
+    SeedFeed {
+        title: "css-tricks",
+        folder: "design",
+        unread: 2,
+    },
+    SeedFeed {
+        title: "smashing mag",
+        folder: "design",
+        unread: 2,
+    },
+    SeedFeed {
+        title: "the verge",
+        folder: "industry",
+        unread: 24,
+    },
+    SeedFeed {
+        title: "ars technica",
+        folder: "industry",
+        unread: 8,
+    },
+    SeedFeed {
+        title: "stratechery",
+        folder: "industry",
+        unread: 1,
+    },
 ];
 
 /// The nine articles the handoff shows in the list, in order.
 /// (feed, title, age in seconds, is_read, is_starred)
 const HEADLINE: &[(&str, &str, i64, bool, bool)] = &[
-    ("hacker news", "Show HN: a local-first sync engine written in Rust", 18 * 60, false, false),
-    ("hacker news", "The hidden cost of microservices at scale", 41 * 60, false, false),
-    ("smashing mag", "Designing calm interfaces — and why attention is the real currency", 2 * HOUR, false, true),
-    ("css-tricks", "Container queries are finally everywhere", 3 * HOUR, false, false),
-    ("the verge", "Apple's new chip pushes on-device AI further", 4 * HOUR, false, false),
-    ("github blog", "Introducing repository rulesets for everyone", 5 * HOUR, true, false),
-    ("ars technica", "Inside the race to standardize passkeys", 6 * HOUR, true, false),
-    ("lobsters", "SQLite as an application file format, revisited", 8 * HOUR, true, false),
-    ("stratechery", "The platform shift nobody is pricing in", DAY, true, false),
+    (
+        "hacker news",
+        "Show HN: a local-first sync engine written in Rust",
+        18 * 60,
+        false,
+        false,
+    ),
+    (
+        "hacker news",
+        "The hidden cost of microservices at scale",
+        41 * 60,
+        false,
+        false,
+    ),
+    (
+        "smashing mag",
+        "Designing calm interfaces — and why attention is the real currency",
+        2 * HOUR,
+        false,
+        true,
+    ),
+    (
+        "css-tricks",
+        "Container queries are finally everywhere",
+        3 * HOUR,
+        false,
+        false,
+    ),
+    (
+        "the verge",
+        "Apple's new chip pushes on-device AI further",
+        4 * HOUR,
+        false,
+        false,
+    ),
+    (
+        "github blog",
+        "Introducing repository rulesets for everyone",
+        5 * HOUR,
+        true,
+        false,
+    ),
+    (
+        "ars technica",
+        "Inside the race to standardize passkeys",
+        6 * HOUR,
+        true,
+        false,
+    ),
+    (
+        "lobsters",
+        "SQLite as an application file format, revisited",
+        8 * HOUR,
+        true,
+        false,
+    ),
+    (
+        "stratechery",
+        "The platform shift nobody is pricing in",
+        DAY,
+        true,
+        false,
+    ),
 ];
 
 /// True when the database has never been seeded or used.
@@ -212,7 +298,10 @@ mod tests {
             }
 
             let summary = repo::unread_summary(conn)?;
-            assert_eq!(summary.total, 57, "per-feed counts sum to 57, not the mock's 55");
+            assert_eq!(
+                summary.total, 57,
+                "per-feed counts sum to 57, not the mock's 55"
+            );
             assert_eq!(summary.starred, 8);
             assert_eq!(summary.saved, 3);
             Ok(())

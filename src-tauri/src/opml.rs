@@ -121,6 +121,46 @@ pub fn parse_opml(xml: &str) -> Result<Vec<OpmlFeed>> {
     Ok(feeds)
 }
 
+/// Applies parsed OPML entries to the database.
+///
+/// Feeds are inserted without being fetched: importing 200 subscriptions must
+/// not block on 200 network round-trips. The next refresh fills them in.
+pub fn import_feeds(
+    conn: &rusqlite::Connection,
+    entries: &[OpmlFeed],
+) -> Result<crate::models::ImportReport> {
+    let mut report = crate::models::ImportReport::default();
+
+    for entry in entries {
+        let folder_id = match entry.folder.as_deref() {
+            Some(name) => {
+                let existed = crate::db::repo::find_folder_by_name(conn, name)?.is_some();
+                let id = crate::db::repo::create_folder(conn, name)?;
+                if !existed {
+                    report.folders_created += 1;
+                }
+                Some(id)
+            }
+            None => None,
+        };
+
+        match crate::db::repo::insert_feed(
+            conn,
+            &entry.title,
+            &entry.xml_url,
+            entry.html_url.as_deref(),
+            folder_id,
+        ) {
+            Ok(_) => report.feeds_added += 1,
+            // Re-importing an OPML you already have is normal, not an error.
+            Err(AppError::DuplicateFeed(_)) => report.feeds_skipped += 1,
+            Err(e) => report.errors.push(format!("{}: {e}", entry.title)),
+        }
+    }
+
+    Ok(report)
+}
+
 /// Serializes subscriptions to OPML 2.0.
 pub fn build_opml(folders: &[crate::models::Folder], feeds: &[crate::models::Feed]) -> String {
     use quick_xml::escape::escape;
@@ -195,7 +235,10 @@ mod tests {
             }
         );
         assert_eq!(feeds[1].folder.as_deref(), Some("dev"));
-        assert_eq!(feeds[1].title, "lobsters", "falls back to the text attribute");
+        assert_eq!(
+            feeds[1].title, "lobsters",
+            "falls back to the text attribute"
+        );
         assert_eq!(feeds[2].folder, None, "a top-level feed has no folder");
     }
 

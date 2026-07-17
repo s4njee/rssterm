@@ -121,7 +121,10 @@ async fn sync_many(app: &AppHandle, db: Arc<Db>, feed_ids: Vec<i64>) {
 
             match sync_feed(&db, feed_id).await {
                 Ok(new_count) => {
-                    let _ = app.emit(events::SYNC_FEED_UPDATED, SyncFeedUpdated { feed_id, new_count });
+                    let _ = app.emit(
+                        events::SYNC_FEED_UPDATED,
+                        SyncFeedUpdated { feed_id, new_count },
+                    );
                     true
                 }
                 Err(error) => {
@@ -257,7 +260,10 @@ mod tests {
         let guard = Arc::new(SyncGuard::default());
         let first = guard.try_acquire();
         assert!(first.is_some());
-        assert!(guard.try_acquire().is_none(), "a second sync must be refused");
+        assert!(
+            guard.try_acquire().is_none(),
+            "a second sync must be refused"
+        );
 
         drop(first);
         assert!(guard.try_acquire().is_some(), "the guard clears on drop");

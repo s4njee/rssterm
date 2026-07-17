@@ -19,30 +19,58 @@ fn fixture() -> Db {
         let dev = repo::create_folder(conn, "dev")?;
         let design = repo::create_folder(conn, "design")?;
 
-        let hn = repo::insert_feed(conn, "hacker news", "https://hn.example/feed", None, Some(dev))?;
-        let css = repo::insert_feed(conn, "css-tricks", "https://css.example/feed", None, Some(design))?;
+        let hn = repo::insert_feed(
+            conn,
+            "hacker news",
+            "https://hn.example/feed",
+            None,
+            Some(dev),
+        )?;
+        let css = repo::insert_feed(
+            conn,
+            "css-tricks",
+            "https://css.example/feed",
+            None,
+            Some(design),
+        )?;
         let orphan = repo::insert_feed(conn, "orphan", "https://orphan.example/feed", None, None)?;
 
-        let add = |feed_id: i64, guid: &str, title: &str, published: i64| -> crate::error::Result<i64> {
-            repo::upsert_article(
-                conn,
-                feed_id,
-                &IncomingArticle {
-                    guid: guid.into(),
-                    title: title.into(),
-                    url: Some(format!("https://example.com/{guid}")),
-                    author: Some("author".into()),
-                    published_at: Some(published),
-                    content_html: Some(format!("<p>{title}</p>")),
-                    summary: None,
-                },
-            )?;
-            Ok(conn.query_row("SELECT max(id) FROM articles", [], |r| r.get(0))?)
-        };
+        let add =
+            |feed_id: i64, guid: &str, title: &str, published: i64| -> crate::error::Result<i64> {
+                repo::upsert_article(
+                    conn,
+                    feed_id,
+                    &IncomingArticle {
+                        guid: guid.into(),
+                        title: title.into(),
+                        url: Some(format!("https://example.com/{guid}")),
+                        author: Some("author".into()),
+                        published_at: Some(published),
+                        content_html: Some(format!("<p>{title}</p>")),
+                        summary: None,
+                    },
+                )?;
+                Ok(conn.query_row("SELECT max(id) FROM articles", [], |r| r.get(0))?)
+            };
 
-        let rust = add(hn, "rust-sync", "a local-first sync engine written in Rust", 300)?;
-        let micro = add(hn, "micro", "The hidden cost of microservices at scale", 200)?;
-        add(css, "container", "Container queries are finally everywhere", 100)?;
+        let rust = add(
+            hn,
+            "rust-sync",
+            "a local-first sync engine written in Rust",
+            300,
+        )?;
+        let micro = add(
+            hn,
+            "micro",
+            "The hidden cost of microservices at scale",
+            200,
+        )?;
+        add(
+            css,
+            "container",
+            "Container queries are finally everywhere",
+            100,
+        )?;
         add(orphan, "loose", "A story with no folder", 50)?;
 
         repo::toggle_star(conn, rust)?;
@@ -198,7 +226,10 @@ fn get_article_includes_feed_and_folder_context() {
 
     assert_eq!(article.feed_title, "css-tricks");
     assert_eq!(article.folder_name.as_deref(), Some("design"));
-    assert_eq!(article.content_html.as_deref(), Some("<p>Container queries are finally everywhere</p>"));
+    assert_eq!(
+        article.content_html.as_deref(),
+        Some("<p>Container queries are finally everywhere</p>")
+    );
 }
 
 #[test]
@@ -237,13 +268,22 @@ fn upsert_reports_insert_once_then_update_and_never_duplicates() {
     };
 
     db.with(|conn| {
-        assert!(repo::upsert_article(conn, hn.id, &incoming)?, "first is an insert");
-        assert!(!repo::upsert_article(conn, hn.id, &incoming)?, "second is an update");
+        assert!(
+            repo::upsert_article(conn, hn.id, &incoming)?,
+            "first is an insert"
+        );
+        assert!(
+            !repo::upsert_article(conn, hn.id, &incoming)?,
+            "second is an update"
+        );
         Ok(())
     })
     .unwrap();
 
-    assert_eq!(titles(&db, Filter::Feed { id: hn.id }, Some("First title")).len(), 1);
+    assert_eq!(
+        titles(&db, Filter::Feed { id: hn.id }, Some("First title")).len(),
+        1
+    );
 }
 
 #[test]
@@ -278,9 +318,15 @@ fn upsert_refreshes_content_without_resetting_read_or_starred_state() {
     .unwrap();
 
     let article = db.with(|conn| repo::get_article(conn, id)).unwrap();
-    assert_eq!(article.title, "The hidden cost of microservices at scale (updated)");
+    assert_eq!(
+        article.title,
+        "The hidden cost of microservices at scale (updated)"
+    );
     assert_eq!(article.content_html.as_deref(), Some("<p>rewritten</p>"));
-    assert!(article.is_read, "an edited article must not resurface as unread");
+    assert!(
+        article.is_read,
+        "an edited article must not resurface as unread"
+    );
     assert!(article.is_starred, "an edit must not drop the star");
     assert!(article.is_saved, "an edit must not drop the save");
 }
@@ -331,15 +377,24 @@ fn deleting_a_folder_keeps_its_feeds_as_uncategorized() {
 #[test]
 fn subscribing_twice_to_the_same_url_is_rejected() {
     let db = fixture();
-    let result = db.with(|conn| repo::insert_feed(conn, "dupe", "https://hn.example/feed", None, None));
-    assert!(matches!(result, Err(crate::error::AppError::DuplicateFeed(_))));
+    let result =
+        db.with(|conn| repo::insert_feed(conn, "dupe", "https://hn.example/feed", None, None));
+    assert!(matches!(
+        result,
+        Err(crate::error::AppError::DuplicateFeed(_))
+    ));
 }
 
 #[test]
 fn creating_a_folder_that_exists_returns_the_existing_one() {
     let db = fixture();
     let (first, second) = db
-        .with(|conn| Ok((repo::create_folder(conn, "dev")?, repo::create_folder(conn, "DEV")?)))
+        .with(|conn| {
+            Ok((
+                repo::create_folder(conn, "dev")?,
+                repo::create_folder(conn, "DEV")?,
+            ))
+        })
         .unwrap();
     assert_eq!(first, second, "folder names are matched case-insensitively");
 }
@@ -352,7 +407,10 @@ fn ui_state_round_trips_and_overwrites() {
         repo::set_ui_state(conn, "filter", "all")?;
         assert_eq!(repo::get_ui_state(conn, "filter")?.as_deref(), Some("all"));
         repo::set_ui_state(conn, "filter", "starred")?;
-        assert_eq!(repo::get_ui_state(conn, "filter")?.as_deref(), Some("starred"));
+        assert_eq!(
+            repo::get_ui_state(conn, "filter")?.as_deref(),
+            Some("starred")
+        );
         Ok(())
     })
     .unwrap();

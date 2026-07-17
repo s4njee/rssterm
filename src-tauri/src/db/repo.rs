@@ -130,7 +130,9 @@ pub fn list_feeds(conn: &Connection) -> Result<Vec<Feed>> {
 }
 
 pub fn get_feed(conn: &Connection, id: i64) -> Result<Feed> {
-    let mut stmt = conn.prepare(&format!("SELECT {FEED_COLUMNS} FROM feeds fe WHERE fe.id = ?1"))?;
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {FEED_COLUMNS} FROM feeds fe WHERE fe.id = ?1"
+    ))?;
     stmt.query_row(params![id], map_feed)
         .optional()?
         .ok_or(AppError::NotFound)
@@ -196,7 +198,10 @@ pub fn move_feed(conn: &Connection, id: i64, folder_id: Option<i64>) -> Result<(
 }
 
 /// Conditional-GET validators, read before each fetch.
-pub fn feed_sync_state(conn: &Connection, id: i64) -> Result<(String, Option<String>, Option<String>)> {
+pub fn feed_sync_state(
+    conn: &Connection,
+    id: i64,
+) -> Result<(String, Option<String>, Option<String>)> {
     Ok(conn.query_row(
         "SELECT feed_url, etag, last_modified FROM feeds WHERE id = ?1",
         params![id],

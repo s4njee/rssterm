@@ -112,3 +112,9 @@ export const SYNC_EVENTS = {
   finished: "sync:finished",
   error: "sync:error",
 } as const;
+
+/** Emitted by the native File menu. See `src-tauri/src/menu.rs`. */
+export const OPML_EVENTS = {
+  imported: "opml:imported",
+  error: "opml:error",
+} as const;

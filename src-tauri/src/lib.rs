@@ -1,6 +1,7 @@
 pub mod commands;
 pub mod db;
 pub mod error;
+pub mod menu;
 pub mod models;
 pub mod opml;
 pub mod sync;
@@ -21,6 +22,8 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        // Restores window size and position across restarts (tasks.md E11.2).
+        .plugin(tauri_plugin_window_state::Builder::default().build())
         .setup(|app| {
             use tauri::Manager;
 
@@ -40,6 +43,9 @@ pub fn run() {
                 db: db.clone(),
                 sync_guard: sync_guard.clone(),
             });
+
+            app.set_menu(menu::build(app.handle())?)?;
+            app.on_menu_event(|app, event| menu::handle_event(app, event.id().as_ref()));
 
             sync::spawn_scheduler(app.handle().clone(), db, sync_guard);
             Ok(())

@@ -20,7 +20,9 @@ pub fn sanitize(html: &str, base: Option<&Url>) -> String {
     // ammonia strips scripts, event handlers and unknown tags by default.
     // These are belt-and-braces for embedded content that its allowlist would
     // otherwise permit.
-    builder.rm_tags(["iframe", "object", "embed", "form", "input", "button", "style"]);
+    builder.rm_tags([
+        "iframe", "object", "embed", "form", "input", "button", "style",
+    ]);
 
     // No javascript:/data:/file: URLs in feed content.
     let schemes: HashSet<&str> = ["http", "https", "mailto"].into_iter().collect();
@@ -83,8 +85,14 @@ mod tests {
     fn resolves_relative_links_and_images_against_the_feed_site() {
         let dirty = r#"<a href="/post/1">link</a><img src="img/cover.png">"#;
         let clean = sanitize(dirty, Some(&base()));
-        assert!(clean.contains(r#"href="https://example.com/post/1""#), "{clean}");
-        assert!(clean.contains(r#"src="https://example.com/blog/img/cover.png""#), "{clean}");
+        assert!(
+            clean.contains(r#"href="https://example.com/post/1""#),
+            "{clean}"
+        );
+        assert!(
+            clean.contains(r#"src="https://example.com/blog/img/cover.png""#),
+            "{clean}"
+        );
     }
 
     #[test]
@@ -106,13 +114,26 @@ mod tests {
         let dirty = "<h2>Heading</h2><p>Body <strong>bold</strong> <em>em</em> <code>x</code></p>\
                      <blockquote><p>quote</p></blockquote><ul><li>item</li></ul><pre><code>fn f()</code></pre>";
         let clean = sanitize(dirty, Some(&base()));
-        for tag in ["<h2>", "<p>", "<strong>", "<em>", "<code>", "<blockquote>", "<ul>", "<li>", "<pre>"] {
+        for tag in [
+            "<h2>",
+            "<p>",
+            "<strong>",
+            "<em>",
+            "<code>",
+            "<blockquote>",
+            "<ul>",
+            "<li>",
+            "<pre>",
+        ] {
             assert!(clean.contains(tag), "{tag} was dropped from: {clean}");
         }
     }
 
     #[test]
     fn to_text_strips_markup_and_collapses_whitespace() {
-        assert_eq!(to_text("<p>one</p>\n\n  <p>two   three</p>"), "one two three");
+        assert_eq!(
+            to_text("<p>one</p>\n\n  <p>two   three</p>"),
+            "one two three"
+        );
     }
 }

@@ -1,7 +1,14 @@
 # rssterm — Epics & Stories
 
 Execution order follows the epic numbering; stories within an epic are ordered by dependency.
-Reference: `plan.md` (architecture, IPC surface, tokens) and the design handoff in `~/Downloads/design_handoff_rss_reader/`.
+Reference: `plan.md` (architecture, IPC surface, tokens) and the design handoff, now vendored
+read-only in `design/`.
+
+## Status
+
+**v1 is built and verified.** E1–E11 are complete; every story below is implemented and its
+acceptance criteria checked against the running app. See "Verification record" at the bottom
+for what was actually exercised, and "Deferred" for the deliberate gaps.
 
 ---
 
@@ -212,3 +219,44 @@ Reference: `plan.md` (architecture, IPC surface, tokens) and the design handoff 
 E1 → E2 → E3 (real data end-to-end) → E4/E5/E6 (three panes, can be parallelized) → E7 (keyboard) → E8/E9 → E10 → E11.
 
 **Definition of done (v1):** all handoff keybinds functional; visual parity with `RSS Reader.dc.html` desktop + narrow layouts; 3 real-world feeds (RSS2/Atom/site-URL autodiscovery) syncing on interval with correct unread counts; OPML round-trip; packaged build runs offline with cached content.
+
+---
+
+## Verification record
+
+Checked against the running `.app`, not just tests:
+
+| What | Result |
+|---|---|
+| 3 real feeds | Hacker News (RSS2, 30 articles), Rust Blog (Atom, 10), Lobsters (25) |
+| Autodiscovery | Typed bare `lobste.rs` → resolved to `https://lobste.rs/rss` |
+| Unread counts | 54 → 84 → 119 as feeds landed; decremented correctly per feed/folder on read |
+| Sanitization | 0 rows containing `<script`, `onclick=`, or `javascript:` after syncing real feeds |
+| Keyboard | `j/k/enter/o/s/m/a` on the app; `?`, `/`, `esc` verified via real key events |
+| Per-feed error isolation | Seed's dead `example.com` feeds show `!`; the 3 real feeds sync fine alongside |
+| Narrow layout | Resized under 900px and back; filter + selection preserved both ways |
+| OPML export | File ▸ Export wrote valid OPML 2.0 with folders nested, loose feeds at top |
+| Automated | 65 Rust tests, `cargo fmt --check`, `cargo clippy` (0), `svelte-check` (0), `cargo audit` (0 vulns) |
+
+### Bugs this verification caught
+
+1. Top bar reported **"synced just now" when every feed had failed** — `lastSyncedAt` came from
+   the finish event rather than from feeds that actually succeeded.
+2. Pressing `/` or `a` **left a stray character in the input it focused**: `preventDefault()`
+   does not stop insertion once focus moves during the same keydown dispatch. Focus is now
+   deferred a task.
+3. The dev seed **fired a doomed refresh on every launch**, painting error glyphs the design
+   does not have; it now marks its feeds synced, and startup only syncs if stale (>5 min).
+4. A status message **permanently replaced the status bar's keybind legend**; messages are now
+   transient (6s), with lasting failures shown as `!` on the feed row instead.
+
+## Deferred (deliberate)
+
+- **Native mobile** (Tauri iOS/Android). The handoff's phone screens ship as the <900px
+  responsive layout (E10), per plan.md §1. Mobile icon sets were removed from `src-tauri/icons`.
+- **Full-text extraction** for feeds that ship summaries only — the reader shows what the feed
+  provides and offers `o` to open the original (plan.md §9).
+- **Code signing / notarization.** CI proves the bundle assembles; it is unsigned.
+- **`gg` chord.** A bare `g` jumps to the top instead, avoiding a chord state machine.
+- **Title-edit dedup caveat.** For feeds shipping no `<guid>`, feed-rs's generated id folds in
+  the title, so an edited title creates a second article. Documented in `sync/parse.rs`.

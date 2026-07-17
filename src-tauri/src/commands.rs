@@ -5,7 +5,9 @@ use tauri::State;
 
 use crate::db::repo;
 use crate::error::{AppError, Result};
-use crate::models::{ArticleFull, ArticleListItem, Feed, Filter, Folder, ImportReport, UnreadSummary};
+use crate::models::{
+    ArticleFull, ArticleListItem, Feed, Filter, Folder, ImportReport, UnreadSummary,
+};
 use crate::{opml, sync, AppState};
 
 /// Pagination guard: a runaway `limit` would serialize the whole database
@@ -104,11 +106,7 @@ pub async fn rename_feed(state: State<'_, AppState>, id: i64, title: String) -> 
 }
 
 #[tauri::command]
-pub async fn move_feed(
-    state: State<'_, AppState>,
-    id: i64,
-    folder_id: Option<i64>,
-) -> Result<()> {
+pub async fn move_feed(state: State<'_, AppState>, id: i64, folder_id: Option<i64>) -> Result<()> {
     state.db.with(|conn| repo::move_feed(conn, id, folder_id))
 }
 
@@ -151,48 +149,16 @@ pub async fn refresh_feed(
 
 /* ---- opml ---- */
 
-/// Imports subscriptions from an OPML file.
+/// Imports subscriptions from an OPML file at `path`.
 ///
-/// Feeds are inserted without fetching them: an import of 200 feeds should not
-/// block on 200 network round-trips. The next refresh fills them in.
+/// The File menu is the usual entry point; this command exists so the frontend
+/// can drive an import too (and so the path is testable).
 #[tauri::command]
 pub async fn import_opml(state: State<'_, AppState>, path: String) -> Result<ImportReport> {
     let xml = std::fs::read_to_string(&path)
         .map_err(|e| AppError::Other(format!("could not read {path}: {e}")))?;
     let entries = opml::parse_opml(&xml)?;
-
-    let mut report = ImportReport::default();
-    state.db.with(|conn| {
-        for entry in &entries {
-            let folder_id = match entry.folder.as_deref() {
-                Some(name) => {
-                    let existed = repo::find_folder_by_name(conn, name)?.is_some();
-                    let id = repo::create_folder(conn, name)?;
-                    if !existed {
-                        report.folders_created += 1;
-                    }
-                    Some(id)
-                }
-                None => None,
-            };
-
-            match repo::insert_feed(
-                conn,
-                &entry.title,
-                &entry.xml_url,
-                entry.html_url.as_deref(),
-                folder_id,
-            ) {
-                Ok(_) => report.feeds_added += 1,
-                // Re-importing an OPML you already have is normal, not an error.
-                Err(AppError::DuplicateFeed(_)) => report.feeds_skipped += 1,
-                Err(e) => report.errors.push(format!("{}: {e}", entry.title)),
-            }
-        }
-        Ok(())
-    })?;
-
-    Ok(report)
+    state.db.with(|conn| opml::import_feeds(conn, &entries))
 }
 
 #[tauri::command]

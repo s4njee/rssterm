@@ -69,7 +69,9 @@ pub async fn fetch(
 
     if let Some(len) = response.content_length() {
         if len > MAX_BODY_BYTES {
-            return Err(AppError::Network(format!("{url} is too large ({len} bytes)")));
+            return Err(AppError::Network(format!(
+                "{url} is too large ({len} bytes)"
+            )));
         }
     }
 
@@ -207,8 +209,8 @@ pub async fn fetch_feed_or_discover(url: &Url) -> Result<(Url, Vec<u8>)> {
     }
 
     let html = String::from_utf8_lossy(&bytes);
-    let discovered =
-        discover_in_html(&html, &final_url).ok_or_else(|| AppError::NoFeedFound(url.to_string()))?;
+    let discovered = discover_in_html(&html, &final_url)
+        .ok_or_else(|| AppError::NoFeedFound(url.to_string()))?;
 
     match fetch(&discovered, None, None).await? {
         FetchOutcome::NotModified => Err(AppError::Network("unexpected 304".into())),
@@ -240,8 +242,15 @@ mod tests {
 
     #[test]
     fn normalize_url_rejects_non_http_schemes() {
-        for input in ["file:///etc/passwd", "javascript:alert(1)", "ftp://example.com"] {
-            assert!(matches!(normalize_url(input), Err(AppError::InvalidUrl(_))), "{input}");
+        for input in [
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "ftp://example.com",
+        ] {
+            assert!(
+                matches!(normalize_url(input), Err(AppError::InvalidUrl(_))),
+                "{input}"
+            );
         }
     }
 
@@ -255,7 +264,10 @@ mod tests {
         assert!(looks_like_feed(b"<?xml?><rss version=\"2.0\">", None));
         assert!(looks_like_feed(b"<?xml?><feed xmlns=\"...\">", None));
         assert!(looks_like_feed(b"{}", Some("application/feed+json")));
-        assert!(looks_like_feed(b"anything", Some("application/rss+xml; charset=utf-8")));
+        assert!(looks_like_feed(
+            b"anything",
+            Some("application/rss+xml; charset=utf-8")
+        ));
     }
 
     #[test]
@@ -307,7 +319,8 @@ mod tests {
 
     #[test]
     fn discovery_resolves_absolute_hrefs() {
-        let html = r#"<link rel="alternate" type="application/rss+xml" href="https://cdn.example/f.xml">"#;
+        let html =
+            r#"<link rel="alternate" type="application/rss+xml" href="https://cdn.example/f.xml">"#;
         let base = Url::parse("https://example.com/").unwrap();
         assert_eq!(
             discover_in_html(html, &base).unwrap().as_str(),

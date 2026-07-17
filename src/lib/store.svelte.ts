@@ -16,10 +16,11 @@ import type {
   Feed,
   Filter,
   Folder,
+  ImportReport,
   SyncFinished,
   UnreadSummary,
 } from "./types";
-import { SYNC_EVENTS } from "./types";
+import { OPML_EVENTS, SYNC_EVENTS } from "./types";
 
 /** Rows per page. Large enough that paging is rare, small enough to stay snappy. */
 const PAGE_SIZE = 200;
@@ -58,16 +59,31 @@ export class AppStore {
   lastSyncedAt = $state<number | null>(null);
   loadingList = $state(false);
   loadingArticle = $state(false);
-  /** Transient one-line message for the status bar. */
+  /** Transient one-line message for the status bar. Set it via `notify`. */
   status = $state<string | null>(null);
   /** Ticks so relative timestamps re-render without new data. */
   nowMs = $state(Date.now());
 
   private hasMore = true;
   private searchTimer: ReturnType<typeof setTimeout> | undefined;
+  private statusTimer: ReturnType<typeof setTimeout> | undefined;
   private unlisteners: UnlistenFn[] = [];
   /** Guards against an out-of-order article load overwriting a newer one. */
   private articleRequest = 0;
+
+  /**
+   * Shows a one-line message, then restores the status bar's keybind legend.
+   *
+   * Messages are deliberately transient: the design's status bar always shows
+   * the legend, and a failure that matters is already visible for as long as it
+   * lasts as a `!` on the feed row itself.
+   */
+  notify(message: string | null) {
+    clearTimeout(this.statusTimer);
+    this.status = message;
+    if (message === null) return;
+    this.statusTimer = setTimeout(() => (this.status = null), 6000);
+  }
 
   /* ---- derived ---- */
 
@@ -110,6 +126,7 @@ export class AppStore {
     this.unlisteners.forEach((off) => off());
     this.unlisteners = [];
     clearTimeout(this.searchTimer);
+    clearTimeout(this.statusTimer);
   }
 
   private async subscribeToSync() {
@@ -124,10 +141,11 @@ export class AppStore {
       }),
       await listen<SyncFinished>(SYNC_EVENTS.finished, async ({ payload }) => {
         this.syncing = false;
-        this.status =
+        this.notify(
           payload.feedsFailed > 0
             ? `${payload.feedsFailed} feed${payload.feedsFailed > 1 ? "s" : ""} failed to sync`
-            : null;
+            : null,
+        );
         // `lastSyncedAt` is deliberately not taken from the event: a run where
         // every feed failed must not report "synced just now". reloadCounts()
         // derives it from the feeds that actually succeeded.
@@ -137,6 +155,22 @@ export class AppStore {
         // Per-feed errors surface on the feed row itself (via last_error);
         // reload so the sidebar shows the `!` without a toast.
         void this.reloadCounts();
+      }),
+
+      // OPML import/export is driven by the native File menu, so its results
+      // come back as events rather than a command return value.
+      await listen<ImportReport>(OPML_EVENTS.imported, async ({ payload }) => {
+        const parts = [`imported ${payload.feedsAdded} feed${payload.feedsAdded === 1 ? "" : "s"}`];
+        if (payload.feedsSkipped > 0) parts.push(`${payload.feedsSkipped} already subscribed`);
+        if (payload.errors.length > 0) parts.push(`${payload.errors.length} failed`);
+        this.notify(parts.join(" · "));
+
+        await this.reloadCounts();
+        // Imported feeds have no articles until they sync.
+        void this.refresh();
+      }),
+      await listen<string>(OPML_EVENTS.error, ({ payload }) => {
+        this.notify(payload);
       }),
     );
   }
@@ -200,7 +234,7 @@ export class AppStore {
         }
       }
     } catch (error) {
-      this.status = api.errorMessage(error);
+      this.notify(api.errorMessage(error));
     } finally {
       this.loadingList = false;
     }
@@ -221,7 +255,7 @@ export class AppStore {
     } catch (error) {
       if (request === this.articleRequest) {
         this.currentArticle = null;
-        this.status = api.errorMessage(error);
+        this.notify(api.errorMessage(error));
       }
     } finally {
       if (request === this.articleRequest) this.loadingArticle = false;
@@ -285,7 +319,7 @@ export class AppStore {
       await this.reloadCounts();
     } catch (error) {
       this.patchArticle(id, { isRead: !read });
-      this.status = api.errorMessage(error);
+      this.notify(api.errorMessage(error));
     }
   }
 
@@ -309,7 +343,7 @@ export class AppStore {
       await this.reloadCounts();
     } catch (error) {
       this.patchArticle(id, { isStarred: article.isStarred });
-      this.status = api.errorMessage(error);
+      this.notify(api.errorMessage(error));
     }
   }
 
@@ -325,14 +359,14 @@ export class AppStore {
       await this.reloadCounts();
     } catch (error) {
       this.patchArticle(id, { isSaved: article.isSaved });
-      this.status = api.errorMessage(error);
+      this.notify(api.errorMessage(error));
     }
   }
 
   async openCurrent() {
     const url = this.currentArticle?.url;
     if (!url) {
-      this.status = "this article has no link";
+      this.notify("this article has no link");
       return;
     }
     await this.openUrl(url);
@@ -342,7 +376,7 @@ export class AppStore {
     try {
       await api.openInBrowser(url);
     } catch (error) {
-      this.status = api.errorMessage(error);
+      this.notify(api.errorMessage(error));
     }
   }
 
@@ -381,7 +415,7 @@ export class AppStore {
       await api.setFolderCollapsed(id, collapsed);
     } catch (error) {
       this.folders = this.folders.map((f) => (f.id === id ? { ...f, collapsed: !collapsed } : f));
-      this.status = api.errorMessage(error);
+      this.notify(api.errorMessage(error));
     }
   }
 
@@ -389,7 +423,7 @@ export class AppStore {
     try {
       await api.refreshAll();
     } catch (error) {
-      this.status = api.errorMessage(error);
+      this.notify(api.errorMessage(error));
     }
   }
 
@@ -410,7 +444,7 @@ export class AppStore {
       }
       await Promise.all([this.reloadCounts(), this.loadArticles({ reset: true })]);
     } catch (error) {
-      this.status = api.errorMessage(error);
+      this.notify(api.errorMessage(error));
     }
   }
 
@@ -419,7 +453,7 @@ export class AppStore {
       await api.renameFeed(id, title);
       await Promise.all([this.reloadCounts(), this.loadArticles({ reset: true })]);
     } catch (error) {
-      this.status = api.errorMessage(error);
+      this.notify(api.errorMessage(error));
     }
   }
 
@@ -428,7 +462,7 @@ export class AppStore {
       await api.moveFeed(id, folderId);
       await this.reloadCounts();
     } catch (error) {
-      this.status = api.errorMessage(error);
+      this.notify(api.errorMessage(error));
     }
   }
 
@@ -443,7 +477,7 @@ export class AppStore {
       await api.renameFolder(id, name);
       await this.reloadCounts();
     } catch (error) {
-      this.status = api.errorMessage(error);
+      this.notify(api.errorMessage(error));
     }
   }
 
@@ -456,7 +490,7 @@ export class AppStore {
       }
       await Promise.all([this.reloadCounts(), this.loadArticles({ reset: true })]);
     } catch (error) {
-      this.status = api.errorMessage(error);
+      this.notify(api.errorMessage(error));
     }
   }
 }

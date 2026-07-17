@@ -84,7 +84,13 @@ fn derive_guid(entry: &Entry) -> String {
     }
 
     let mut hasher = Sha256::new();
-    hasher.update(entry.title.as_ref().map(|t| t.content.as_str()).unwrap_or(""));
+    hasher.update(
+        entry
+            .title
+            .as_ref()
+            .map(|t| t.content.as_str())
+            .unwrap_or(""),
+    );
     hasher.update(
         entry
             .content
@@ -211,7 +217,10 @@ mod tests {
         let article = &feed.articles[0];
         assert_eq!(article.title, "First post");
         assert_eq!(article.url.as_deref(), Some("https://example.com/first"));
-        assert_eq!(article.guid, "tag:example.com,2024:1", "the feed's own guid wins");
+        assert_eq!(
+            article.guid, "tag:example.com,2024:1",
+            "the feed's own guid wins"
+        );
         assert!(article.published_at.is_some());
     }
 
@@ -224,9 +233,16 @@ mod tests {
 
         let article = &feed.articles[0];
         assert_eq!(article.title, "Atom post");
-        assert_eq!(article.guid, "urn:uuid:1225c695-cfb8-4ebb-aaaa-80da344efa6a");
+        assert_eq!(
+            article.guid,
+            "urn:uuid:1225c695-cfb8-4ebb-aaaa-80da344efa6a"
+        );
         assert_eq!(article.author.as_deref(), Some("Grace"));
-        assert!(article.content_html.as_deref().unwrap().contains("Atom body"));
+        assert!(article
+            .content_html
+            .as_deref()
+            .unwrap()
+            .contains("Atom body"));
     }
 
     #[test]
@@ -235,7 +251,11 @@ mod tests {
         assert_eq!(feed.title.as_deref(), Some("JSON Example"));
         let article = &feed.articles[0];
         assert_eq!(article.title, "JSON post");
-        assert!(article.content_html.as_deref().unwrap().contains("JSON body"));
+        assert!(article
+            .content_html
+            .as_deref()
+            .unwrap()
+            .contains("JSON body"));
     }
 
     #[test]
@@ -256,7 +276,11 @@ mod tests {
 
         let first = parse(xml.as_bytes(), &feed_url()).unwrap();
         let second = parse(xml.as_bytes(), &feed_url()).unwrap();
-        assert!(first.articles[0].guid.starts_with("sha256:"), "{}", first.articles[0].guid);
+        assert!(
+            first.articles[0].guid.starts_with("sha256:"),
+            "{}",
+            first.articles[0].guid
+        );
         assert_eq!(first.articles[0].guid, second.articles[0].guid);
     }
 
