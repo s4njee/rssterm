@@ -1,5 +1,18 @@
 //! Every SQL statement in the app lives here. Callers pass a `&Connection`
 //! (see [`crate::db::Db::with`]) and get domain types back.
+//!
+//! # Missing rows
+//!
+//! Whether an unknown id is an error depends on what the caller asked for, and
+//! the split is deliberate rather than an oversight:
+//!
+//! - **Reads and edits report [`AppError::NotFound`].** The user asked to see or
+//!   change a specific thing; if it is gone, saying "done" is a lie and the UI
+//!   silently reverts with no explanation.
+//! - **Deletes and UI-state writes stay silent.** Both are idempotent — a feed
+//!   that is already gone is in the state the caller wanted, and a collapse flag
+//!   on a vanished folder is not worth an error. Reporting these would make the
+//!   ordinary race of acting on a stale sidebar look like a failure.
 
 use rusqlite::types::Value;
 use rusqlite::{params, params_from_iter, Connection, OptionalExtension};
@@ -13,6 +26,17 @@ use crate::models::{ArticleFull, ArticleListItem, Feed, Filter, Folder, UnreadSu
 /// writing one by hand should use this rather than reaching for chrono.
 pub fn now() -> i64 {
     chrono::Utc::now().timestamp()
+}
+
+/// Runs an UPDATE that is expected to hit exactly one row.
+///
+/// Turns "no rows matched" into [`AppError::NotFound`], for the edits that the
+/// module header says must report a missing id rather than claim success.
+fn update_one(conn: &Connection, sql: &str, params: impl rusqlite::Params) -> Result<()> {
+    if conn.execute(sql, params)? == 0 {
+        return Err(AppError::NotFound);
+    }
+    Ok(())
 }
 
 /// Neutralize LIKE wildcards typed into the search box, so `50%` searches for
@@ -110,22 +134,38 @@ pub fn set_folder_collapsed(conn: &Connection, id: i64, collapsed: bool) -> Resu
 
 /// Renames a folder, trimming the new name first.
 ///
-/// Unlike [`create_folder`] this does not merge with an existing folder of the
-/// same name, so two folders can end up sharing one.
+/// Refuses a name another folder already holds, matched the same
+/// case-insensitive way [`create_folder`] matches. Without that check the two
+/// disagree: `create_folder` reuses `News` for `news`, while a rename could sit
+/// a second `news` beside it — after which [`find_folder_by_name`] returns
+/// whichever row SQLite happens to pick, and an OPML import files feeds into the
+/// wrong one.
+///
+/// Renaming a folder to its own name in different case is allowed, since that is
+/// a correction rather than a collision.
 ///
 /// # Errors
 ///
-/// [`AppError::Other`] if `name` is empty once trimmed.
+/// - [`AppError::Other`] if `name` is empty once trimmed, or another folder
+///   already has it.
+/// - [`AppError::NotFound`] if no folder has that id.
 pub fn rename_folder(conn: &Connection, id: i64, name: &str) -> Result<()> {
     let name = name.trim();
     if name.is_empty() {
         return Err(AppError::Other("folder name cannot be empty".into()));
     }
-    conn.execute(
+    if let Some(existing) = find_folder_by_name(conn, name)? {
+        if existing != id {
+            return Err(AppError::Other(format!(
+                "a folder called {name} already exists"
+            )));
+        }
+    }
+    update_one(
+        conn,
         "UPDATE folders SET name = ?2 WHERE id = ?1",
         params![id, name],
-    )?;
-    Ok(())
+    )
 }
 
 /// Deletes the folder. Its feeds survive and become uncategorized
@@ -183,19 +223,68 @@ pub fn get_feed(conn: &Connection, id: i64) -> Result<Feed> {
         .ok_or(AppError::NotFound)
 }
 
-/// Looks up a feed id by its exact feed URL.
+/// A key for deciding whether two feed URLs are the same subscription.
 ///
-/// The match is byte-for-byte: two URLs differing only by trailing slash or
-/// scheme count as different feeds. Returns `None` when the feed is unknown,
-/// which is how the add-feed flow tells "new" from "already subscribed".
+/// Folds only the differences that are never meaningful: case in the scheme and
+/// host, which the spec says are case-insensitive, a trailing slash on the path,
+/// and the fragment, which is not sent to the server at all.
+///
+/// Deliberately keeps the query string, since plenty of feeds live at
+/// `?format=rss`, and deliberately does *not* fold `http` into `https` or strip
+/// `www.` — those can genuinely be different servers, and a redirect to the
+/// canonical URL is already followed at fetch time, so the stored URL is usually
+/// the resolved one anyway.
+fn feed_url_key(feed_url: &str) -> String {
+    let Ok(url) = url::Url::parse(feed_url.trim()) else {
+        // Not a URL we can reason about; fall back to comparing it literally.
+        return feed_url.trim().to_string();
+    };
+    // Url::parse has already lowercased the scheme and host.
+    let query = url.query().map(|q| format!("?{q}")).unwrap_or_default();
+    format!(
+        "{}://{}{}{}",
+        url.scheme(),
+        url.host_str().unwrap_or_default(),
+        url.path().trim_end_matches('/'),
+        query
+    )
+}
+
+/// Looks up the feed already subscribed to `feed_url`, if there is one.
+///
+/// Matching is by [`feed_url_key`] rather than byte-for-byte, so re-adding a
+/// feed with a trailing slash or a shouted hostname is recognised as the
+/// duplicate it is instead of quietly subscribing twice.
+///
+/// Returns `None` when the feed is unknown, which is how the add-feed flow tells
+/// "new" from "already subscribed".
 pub fn find_feed_by_url(conn: &Connection, feed_url: &str) -> Result<Option<i64>> {
-    Ok(conn
+    // Exact match first: the overwhelmingly common case, and one index lookup.
+    let exact: Option<i64> = conn
         .query_row(
             "SELECT id FROM feeds WHERE feed_url = ?1",
             params![feed_url],
             |r| r.get(0),
         )
-        .optional()?)
+        .optional()?;
+    if exact.is_some() {
+        return Ok(exact);
+    }
+
+    // Otherwise compare keys. A subscription list is tens of rows, so scanning
+    // it costs nothing and avoids storing a second, derived column.
+    let key = feed_url_key(feed_url);
+    let mut stmt = conn.prepare("SELECT id, feed_url FROM feeds")?;
+    let rows = stmt.query_map([], |row| {
+        Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+    })?;
+    for row in rows {
+        let (id, stored) = row?;
+        if feed_url_key(&stored) == key {
+            return Ok(Some(id));
+        }
+    }
+    Ok(None)
 }
 
 /// Subscribes to a new feed and returns its id.
@@ -248,29 +337,35 @@ pub fn remove_feed(conn: &Connection, id: i64) -> Result<()> {
 ///
 /// # Errors
 ///
-/// [`AppError::Other`] if `title` is empty once trimmed.
+/// - [`AppError::Other`] if `title` is empty once trimmed.
+/// - [`AppError::NotFound`] if no feed has that id.
 pub fn rename_feed(conn: &Connection, id: i64, title: &str) -> Result<()> {
     let title = title.trim();
     if title.is_empty() {
         return Err(AppError::Other("feed title cannot be empty".into()));
     }
-    conn.execute(
+    update_one(
+        conn,
         "UPDATE feeds SET title = ?2 WHERE id = ?1",
         params![id, title],
-    )?;
-    Ok(())
+    )
 }
 
 /// Files a feed under a different folder, or under none.
 ///
 /// Passing `None` for `folder_id` moves it back out to the uncategorized top
 /// level — the same state a feed lands in when its folder is deleted.
+///
+/// # Errors
+///
+/// [`AppError::NotFound`] if no feed has that id. A `folder_id` that does not
+/// exist is refused by the foreign key instead.
 pub fn move_feed(conn: &Connection, id: i64, folder_id: Option<i64>) -> Result<()> {
-    conn.execute(
+    update_one(
+        conn,
         "UPDATE feeds SET folder_id = ?2 WHERE id = ?1",
         params![id, folder_id],
-    )?;
-    Ok(())
+    )
 }
 
 /// Conditional-GET validators, read before each fetch.

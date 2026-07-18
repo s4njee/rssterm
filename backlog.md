@@ -69,12 +69,13 @@ These were defects or half-wired features, not new scope.
   then the wait doubles 1h → 16h. Scheduled runs respect it; pressing `r` or
   refreshing one feed ignores it.
 
-## P1b — Found during the documentation pass
+## P1b — Found during the documentation pass — **all done**
 
 Writing a header for every function meant reading every function, which turned
 up more than it fixed. Three were fixed in that pass because they were pure
-cleanup; the rest are recorded here because they change behaviour and deserve a
-decision rather than a drive-by edit.
+cleanup; the rest were recorded here because they changed behaviour and deserved
+a decision rather than a drive-by edit. B14 was then found while verifying B8,
+and is the worst of the lot.
 
 **Fixed already:** the `toggle*` methods fell back to `currentArticle` without
 checking its id, so a toggle on an article outside the loaded page derived the
@@ -108,36 +109,61 @@ sidebar read was an unhandled rejection the user never saw; a nested `if
   count that matched nothing on screen. The store method is `markScopeRead`,
   since the scope may be a folder or filter as well as a feed.
 
-- **B8 (S) `rename_folder` can create duplicate folder names.**
-  `create_folder` deliberately reuses an existing folder case-insensitively;
-  `rename_folder` has no such check, so `Tech` can be renamed to `news` beside an
-  existing `News`. `find_folder_by_name` then returns whichever row SQLite picks,
-  and a later OPML import files feeds into the wrong one.
+- **B8 (S) `rename_folder` could create duplicate folder names.** ✅ **done**
+  It now refuses a name another folder holds, matched the same case-insensitive
+  way `create_folder` matches, while still allowing a folder to be recased onto
+  itself. Without it the two disagreed: `create_folder` merges `News` into
+  `news`, but a rename could sit a second one beside it, after which
+  `find_folder_by_name` returned whichever row SQLite picked.
 
-- **B9 (S) `find_feed_by_url` is exact-match.**
-  Its folder counterpart uses `COLLATE NOCASE`, but feed URLs differing only by
-  trailing slash, scheme or case count as different feeds — so the
-  `DuplicateFeed` guard misses the most common way a user re-adds a feed they
-  already have.
+- **B9 (S) `find_feed_by_url` was exact-match.** ✅ **done**
+  Matching now goes through a `feed_url_key` that folds only the differences
+  that are never meaningful — case in scheme and host, a trailing slash, the
+  fragment. Query strings are kept (plenty of feeds live at `?format=rss`), and
+  `http`/`https` and `www.` are deliberately *not* folded, since those can be
+  different servers and a redirect to the canonical URL is followed anyway.
 
-- **B10 (S) Missing-row handling is inconsistent.**
-  `toggle_star`/`toggle_saved`, `get_feed` and `get_article` return `NotFound`
-  for an unknown id; `set_folder_collapsed`, `rename_folder`, `delete_folder`,
-  `rename_feed`, `move_feed` and `remove_feed` all silently report success.
-  Callers cannot tell "renamed" from "that feed is gone".
+  Also moved the duplicate check in `add_feed` to *before* the fetch. It ran
+  after, so pasting a URL variant the server rejects surfaced as a confusing
+  `404` rather than "already subscribed". It now checks what was typed first,
+  and again once resolved, since a site URL can still land on a known feed.
 
-- **B11 (S) `restoreUiState` loses every preference if one read fails.**
-  The three `getUiState` calls share a `Promise.all`, so one rejection sends
-  filter, selection *and* `unreadOnly` back to defaults.
+- **B10 (S) Missing-row handling was inconsistent.** ✅ **done**
+  Resolved by writing the rule down in the `repo` module header rather than
+  flattening everything to one behaviour, because the split is defensible:
+  **reads and edits report `NotFound`** (the user asked for a change and it did
+  not happen, so claiming success leaves the UI reverting with no explanation),
+  while **deletes and UI-state writes stay silent** (both idempotent — a feed
+  already gone is the state the caller wanted). `rename_feed`, `move_feed` and
+  `rename_folder` moved to the first group via an `update_one` helper.
 
-- **B12 (S) `lastSyncedAt` only ever moves forward.**
-  Removing the last feed leaves the top bar reporting a sync time for feeds that
-  no longer exist.
+- **B11 (S) `restoreUiState` lost every preference if one read failed.** ✅ **done**
+  Each preference is now restored independently, and the filter's `JSON.parse`
+  has its own guard, so a corrupt filter no longer takes the selection and
+  `--unread` down with it.
 
-- **B13 (XS) Cross-boundary naming drift.**
-  The TS interface is `SyncError`, the Rust struct is `SyncErrorEvent` — a grep
-  across the boundary misses it. And `types.ts` says it mirrors `models.rs`, but
-  `SettingsSaved` actually lives in `commands.rs`.
+- **B12 (S) `lastSyncedAt` only ever moved forward.** ✅ **done**
+  Now assigned unconditionally, including null, so unsubscribing from the last
+  feed stops the top bar reporting a sync that nothing remembers.
+
+- **B13 (XS) Cross-boundary naming drift.** ✅ **done**
+  TS `SyncError` renamed to `SyncErrorEvent` to match Rust, and the `types.ts`
+  header now says which file each type actually comes from — `models.rs` for
+  most, `settings.rs` for `Settings`, `commands.rs` for `SettingsSaved`.
+
+- **B14 (M) The native dialogs did not work, and failed dangerously.** ✅ **done**
+  Found while trying to verify B8, and much worse than the item that led to it.
+  This webview implements neither `window.prompt` nor `window.confirm`, and they
+  fail in opposite directions: `prompt` returns null, so **both rename actions
+  silently did nothing**; `confirm` returns **true**, so **"unsubscribe" and
+  "delete folder" destroyed data with no confirmation at all** — the guard on
+  the one irreversible action in the app did not exist. Verified the hard way: a
+  feed was deleted outright by a single menu click during testing.
+
+  Replaced with an in-app `PromptModal` in the same `$ command` shape as `$ add`
+  and `$ set`, covering both the text-input and confirm-only cases, spelling out
+  the consequence before anything irreversible, and registering as a modal in
+  the store so the key map stops treating letters as commands behind it.
 
 ## P3 — Features with a real case
 
@@ -235,9 +261,13 @@ design's `--unread` copy is true, keyboard-first holds end to end, storage is
 bounded, and the two constants that silently governed the app are now visible
 and changeable.
 
-**B6 and B7 are done** — the two that silently lost data. **B8–B13 are a tidy
-afternoon**, and B10 (inconsistent missing-row handling) is the one most likely
-to bite while building something else.
+**P1b is clear.** The two that silently lost data (B6, B7) and the eight that
+followed are all fixed and verified in the running app.
+
+One lesson worth keeping: every one of those was found by *reading* or *driving*
+the code, not by the test suite, which was green throughout. B14 in particular —
+a confirmation dialog that never appeared while its action went ahead anyway —
+could only have been caught by clicking the button.
 
 **F8 (full-text extraction)** is the next feature, on demand — the one users
 will actually feel, and the only remaining item whose complexity is clearly

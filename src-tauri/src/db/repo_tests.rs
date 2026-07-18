@@ -728,6 +728,121 @@ fn a_failing_feed_accrues_failures_and_a_success_clears_them() {
 }
 
 #[test]
+fn renaming_a_folder_onto_an_existing_name_is_refused() {
+    // Otherwise create_folder and rename_folder disagree: the former merges
+    // `News` into `news`, the latter would sit a second one beside it, and
+    // find_folder_by_name then returns whichever row SQLite picks.
+    let db = fixture();
+    let folders = db.with(repo::list_folders).unwrap();
+    let dev = folders.iter().find(|f| f.name == "dev").unwrap();
+
+    for attempt in ["design", "DESIGN", "  Design  "] {
+        assert!(
+            db.with(|conn| repo::rename_folder(conn, dev.id, attempt))
+                .is_err(),
+            "renaming onto {attempt:?} should be refused"
+        );
+    }
+
+    // The folder is untouched, and the collision is not created.
+    let folders = db.with(repo::list_folders).unwrap();
+    assert_eq!(folders.iter().filter(|f| f.name == "dev").count(), 1);
+    assert_eq!(folders.len(), 2);
+}
+
+#[test]
+fn a_folder_can_be_recased_without_colliding_with_itself() {
+    let db = fixture();
+    let folders = db.with(repo::list_folders).unwrap();
+    let dev = folders.iter().find(|f| f.name == "dev").unwrap();
+
+    db.with(|conn| repo::rename_folder(conn, dev.id, "Dev"))
+        .unwrap();
+    let folders = db.with(repo::list_folders).unwrap();
+    assert!(folders.iter().any(|f| f.name == "Dev"));
+}
+
+#[test]
+fn edits_to_a_missing_row_report_not_found_rather_than_success() {
+    // The user asked for a change and it did not happen; claiming success
+    // leaves the UI silently reverting with nothing to explain it.
+    let db = fixture();
+    let missing = 9999;
+    let is_not_found =
+        |r: crate::error::Result<()>| matches!(r, Err(crate::error::AppError::NotFound));
+
+    assert!(is_not_found(
+        db.with(|conn| repo::rename_feed(conn, missing, "x"))
+    ));
+    assert!(is_not_found(
+        db.with(|conn| repo::move_feed(conn, missing, None))
+    ));
+    assert!(is_not_found(
+        db.with(|conn| repo::rename_folder(conn, missing, "x"))
+    ));
+}
+
+#[test]
+fn deletes_and_ui_state_writes_stay_silent_for_a_missing_row() {
+    // Both are idempotent: the caller wanted the row gone, and it is. Erroring
+    // would make the ordinary race of acting on a stale sidebar look like a bug.
+    let db = fixture();
+    let missing = 9999;
+
+    assert!(db.with(|conn| repo::remove_feed(conn, missing)).is_ok());
+    assert!(db.with(|conn| repo::delete_folder(conn, missing)).is_ok());
+    assert!(db
+        .with(|conn| repo::set_folder_collapsed(conn, missing, true))
+        .is_ok());
+}
+
+#[test]
+fn a_feed_url_that_differs_only_cosmetically_is_recognised_as_a_duplicate() {
+    let db = fixture();
+    // The fixture subscribes to https://hn.example/feed.
+    for equivalent in [
+        "https://hn.example/feed/",    // trailing slash
+        "https://HN.EXAMPLE/feed",     // shouted host
+        "HTTPS://hn.example/feed",     // shouted scheme
+        "https://hn.example/feed#top", // fragment, never sent to the server
+        "  https://hn.example/feed  ", // stray whitespace
+    ] {
+        assert!(
+            db.with(|conn| repo::find_feed_by_url(conn, equivalent))
+                .unwrap()
+                .is_some(),
+            "{equivalent} should match the feed already subscribed"
+        );
+        assert!(
+            matches!(
+                db.with(|conn| repo::insert_feed(conn, "dupe", equivalent, None, None)),
+                Err(crate::error::AppError::DuplicateFeed(_))
+            ),
+            "{equivalent} should be refused as a duplicate"
+        );
+    }
+}
+
+#[test]
+fn feeds_that_genuinely_differ_are_still_distinct() {
+    let db = fixture();
+    for distinct in [
+        "https://hn.example/feed2",           // different path
+        "https://hn.example/feed?format=rss", // query strings are meaningful
+        "http://hn.example/feed",             // a different scheme may be a different server
+        "https://www.hn.example/feed",        // www is not folded away
+        "https://other.example/feed",
+    ] {
+        assert!(
+            db.with(|conn| repo::find_feed_by_url(conn, distinct))
+                .unwrap()
+                .is_none(),
+            "{distinct} should not match an existing feed"
+        );
+    }
+}
+
+#[test]
 fn ui_state_round_trips_and_overwrites() {
     let db = Db::open_in_memory().unwrap();
     db.with(|conn| {

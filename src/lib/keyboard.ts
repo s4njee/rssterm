@@ -49,6 +49,7 @@ export function installKeyboard(store: AppStore): () => void {
         store.clearSearch();
         store.addFeedOpen = false;
         store.settingsOpen = false;
+        store.prompt = null;
         (event.target as HTMLElement)?.blur?.();
       }
       return;

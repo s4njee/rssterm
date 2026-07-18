@@ -15,6 +15,7 @@
   import ContextMenu, { type MenuItem } from "./lib/components/ContextMenu.svelte";
   import HelpOverlay from "./lib/components/HelpOverlay.svelte";
   import NarrowLayout from "./lib/components/NarrowLayout.svelte";
+  import PromptModal from "./lib/components/PromptModal.svelte";
   import Reader from "./lib/components/Reader.svelte";
   import SettingsModal from "./lib/components/SettingsModal.svelte";
   import Sidebar from "./lib/components/Sidebar.svelte";
@@ -60,8 +61,13 @@
         {
           label: "rename…",
           action: () => {
-            const title = window.prompt("feed name", feed.title);
-            if (title?.trim()) void store.renameFeed(feed.id, title.trim());
+            store.prompt = {
+              command: "rename",
+              subject: feed.title,
+              initialValue: feed.title,
+              confirmLabel: "rename",
+              onConfirm: (title) => void store.renameFeed(feed.id, title),
+            };
           },
         },
         ...store.folders
@@ -77,10 +83,16 @@
           label: "unsubscribe",
           danger: true,
           action: () => {
-            // Removing a feed deletes its articles, so it gets a confirmation.
-            if (window.confirm(`Unsubscribe from ${feed.title} and delete its articles?`)) {
-              void store.removeFeed(feed.id);
-            }
+            // Irreversible: the articles go too, starred and saved included.
+            store.prompt = {
+              command: "unsubscribe",
+              subject: feed.title,
+              warning:
+                "removes the feed and every article it brought, including starred and saved ones. this cannot be undone.",
+              confirmLabel: "unsubscribe",
+              danger: true,
+              onConfirm: () => void store.removeFeed(feed.id),
+            };
           },
         },
       ],
@@ -95,17 +107,27 @@
         {
           label: "rename…",
           action: () => {
-            const name = window.prompt("folder name", folder.name);
-            if (name?.trim()) void store.renameFolder(folder.id, name.trim());
+            store.prompt = {
+              command: "rename",
+              subject: folder.name,
+              initialValue: folder.name,
+              confirmLabel: "rename",
+              onConfirm: (name) => void store.renameFolder(folder.id, name),
+            };
           },
         },
         {
           label: "delete folder",
           danger: true,
           action: () => {
-            if (window.confirm(`Delete ${folder.name}? Its feeds are kept, without a folder.`)) {
-              void store.deleteFolder(folder.id);
-            }
+            store.prompt = {
+              command: "delete folder",
+              subject: folder.name,
+              warning: "the feeds inside it are kept, and move out to the top level.",
+              confirmLabel: "delete",
+              danger: true,
+              onConfirm: () => void store.deleteFolder(folder.id),
+            };
           },
         },
       ],
@@ -195,6 +217,17 @@
     settings={store.settings}
     onSave={(settings) => store.saveSettings(settings)}
     onClose={() => (store.settingsOpen = false)}
+  />
+{/if}
+
+{#if store.prompt}
+  <PromptModal
+    request={store.prompt}
+    onConfirm={(value) => {
+      store.prompt?.onConfirm(value);
+      store.prompt = null;
+    }}
+    onCancel={() => (store.prompt = null)}
   />
 {/if}
 

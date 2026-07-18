@@ -17,6 +17,7 @@ import type {
   Filter,
   Folder,
   ImportReport,
+  PromptRequest,
   Settings,
   SyncFinished,
   UnreadSummary,
@@ -61,6 +62,14 @@ export class AppStore {
   addFeedOpen = $state(false);
   settingsOpen = $state(false);
   settings = $state<Settings>({ syncIntervalMinutes: 15, retentionDays: 90 });
+  /**
+   * A pending rename or destructive confirmation, or null.
+   *
+   * Lives here rather than in the component so `mode` and the key map can see
+   * that a modal owns the keyboard — otherwise `j`/`d`/`r` would still act on
+   * the list behind a confirmation asking whether to delete a feed.
+   */
+  prompt = $state<PromptRequest | null>(null);
   /** The list header's `--unread` flag: hide articles already read. */
   unreadOnly = $state(false);
   /** Narrow layout only: which screen is showing. */
@@ -146,7 +155,9 @@ export class AppStore {
    * letters as commands.
    */
   get mode(): VimMode {
-    return this.searchActive || this.addFeedOpen || this.settingsOpen ? "INSERT" : "NORMAL";
+    return this.searchActive || this.addFeedOpen || this.settingsOpen || this.prompt !== null
+      ? "INSERT"
+      : "NORMAL";
   }
 
   /** Human-readable name of the active filter, e.g. a feed or folder title. */
@@ -262,25 +273,37 @@ export class AppStore {
   /**
    * Reloads filter, selection and `--unread` from the `ui_state` table.
    *
-   * Never throws: a corrupt or missing preference falls back to defaults rather
-   * than stopping the app from opening.
+   * Never throws: a corrupt or missing preference falls back to its own default
+   * rather than stopping the app from opening.
+   *
+   * Each preference is restored independently. Sharing one try/catch meant a
+   * single unreadable row reset all three, so a corrupt filter would silently
+   * take the selection and `--unread` down with it.
    */
   private async restoreUiState() {
-    try {
-      const [filter, selected, unreadOnly] = await Promise.all([
-        api.getUiState(UI_KEYS.filter),
-        api.getUiState(UI_KEYS.selected),
-        api.getUiState(UI_KEYS.unreadOnly),
-      ]);
-      if (filter) this.activeFilter = JSON.parse(filter) as Filter;
-      if (selected) this.selectedId = Number(selected) || null;
-      this.unreadOnly = unreadOnly === "true";
-    } catch {
-      // A corrupt or missing preference must never stop the app from opening.
-      this.activeFilter = { kind: "all" };
-      this.selectedId = null;
-      this.unreadOnly = false;
+    const read = async (key: string): Promise<string | null> => {
+      try {
+        return await api.getUiState(key);
+      } catch {
+        return null;
+      }
+    };
+
+    const [filter, selected, unreadOnly] = await Promise.all([
+      read(UI_KEYS.filter),
+      read(UI_KEYS.selected),
+      read(UI_KEYS.unreadOnly),
+    ]);
+
+    if (filter) {
+      try {
+        this.activeFilter = JSON.parse(filter) as Filter;
+      } catch {
+        this.activeFilter = { kind: "all" };
+      }
     }
+    if (selected) this.selectedId = Number(selected) || null;
+    this.unreadOnly = unreadOnly === "true";
   }
 
   /**
@@ -320,12 +343,13 @@ export class AppStore {
       this.summary = summary;
 
       // The newest successful sync across all feeds drives "synced Nm ago".
-      const newest = feeds.reduce<number | null>(
+      // Assigned unconditionally, including null: unsubscribing from the last
+      // feed should stop the top bar reporting a sync that nothing remembers.
+      this.lastSyncedAt = feeds.reduce<number | null>(
         (max, feed) =>
           feed.lastSyncedAt && (!max || feed.lastSyncedAt > max) ? feed.lastSyncedAt : max,
         null,
       );
-      if (newest !== null) this.lastSyncedAt = newest;
     } catch (error) {
       this.fail(error);
     }

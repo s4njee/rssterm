@@ -1,6 +1,13 @@
 /**
- * Mirrors the serde models in `src-tauri/src/models.rs`. Rust serializes with
+ * Mirrors the serde models the backend sends over IPC. Rust serializes with
  * `rename_all = "camelCase"`; keep both sides in sync when either changes.
+ *
+ * Most of these live in `src-tauri/src/models.rs`. The exceptions are
+ * `Settings` (`settings.rs`) and `SettingsSaved` (`commands.rs`), which are
+ * shaped by the command that returns them rather than by the data model.
+ *
+ * Type names match their Rust counterparts exactly, so that grepping one side
+ * finds the other.
  */
 
 /** Which articles the list pane is showing. Matches the Rust `Filter` enum
@@ -132,9 +139,9 @@ export interface SyncFinished {
 
 /**
  * Payload of `sync:error`. One failing feed does not abort the run, so several
- * of these can arrive before `sync:finished`. Named `SyncErrorEvent` in Rust.
+ * of these can arrive before `sync:finished`.
  */
-export interface SyncError {
+export interface SyncErrorEvent {
   /** Null when the failure is not specific to one feed. */
   feedId: number | null;
   message: string;
@@ -143,7 +150,7 @@ export interface SyncError {
 /**
  * Names of the sync events the backend emits. Emitted from `src-tauri/src/sync`
  * and declared in the `events` module of `src-tauri/src/models.rs` — change both
- * sides together. Payloads are `SyncFeedUpdated`, `SyncFinished` and `SyncError`;
+ * sides together. Payloads are `SyncFeedUpdated`, `SyncFinished` and `SyncErrorEvent`;
  * `started` carries none.
  */
 export const SYNC_EVENTS = {
@@ -158,6 +165,27 @@ export const OPML_EVENTS = {
   imported: "opml:imported",
   error: "opml:error",
 } as const;
+
+/**
+ * A pending `$ <command>` prompt — a rename, or a destructive confirmation.
+ *
+ * Omit `initialValue` for a confirm-only prompt; supplying it (even as `""`)
+ * shows a text field and makes the confirm button require a non-blank value.
+ */
+export interface PromptRequest {
+  /** The command shown after the `$`, e.g. `rename` or `unsubscribe`. */
+  command: string;
+  /** What is being acted on, shown beside the command. */
+  subject: string;
+  /** Present for prompts that collect text; absent for a plain confirmation. */
+  initialValue?: string;
+  /** Spelled-out consequence, for anything irreversible. */
+  warning?: string;
+  confirmLabel: string;
+  /** Colours the confirm button as destructive. */
+  danger?: boolean;
+  onConfirm: (value: string) => void;
+}
 
 /** The app menu's Settings… item (⌘,) asks the frontend to open the prompt. */
 export const SETTINGS_EVENTS = {

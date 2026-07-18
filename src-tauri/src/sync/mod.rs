@@ -241,13 +241,34 @@ pub async fn refresh_feed(app: AppHandle, db: Arc<Db>, feed_id: i64) {
 }
 
 /// Subscribes to `input`, which may be a feed URL or a site to discover one on.
+///
+/// # Errors
+///
+/// [`AppError::DuplicateFeed`] if the feed is already subscribed, matched the
+/// forgiving way [`repo::find_feed_by_url`] matches.
 pub async fn add_feed(db: &Db, input: &str, folder_id: Option<i64>) -> Result<Feed> {
     let requested = fetch::normalize_url(input)?;
+
+    // Check what the user actually typed, before touching the network. Pasting
+    // a feed you already have is a common mistake, and it deserves a plain
+    // "already subscribed" rather than whatever the server happens to say about
+    // a URL variant — a trailing slash the server 404s on would otherwise
+    // surface as a confusing network error.
+    if db
+        .with(|conn| repo::find_feed_by_url(conn, requested.as_str()))?
+        .is_some()
+    {
+        return Err(AppError::DuplicateFeed(requested.to_string()));
+    }
+
     let (feed_url, bytes) = fetch::fetch_feed_or_discover(&requested).await?;
 
-    // Check before parsing: re-subscribing is a common mistake and the error
-    // should be immediate and specific.
-    if let Some(_existing) = db.with(|conn| repo::find_feed_by_url(conn, feed_url.as_str()))? {
+    // And check again once resolved: a site URL, or a redirect, can land on a
+    // feed already subscribed even though what was typed did not match.
+    if db
+        .with(|conn| repo::find_feed_by_url(conn, feed_url.as_str()))?
+        .is_some()
+    {
         return Err(AppError::DuplicateFeed(feed_url.to_string()));
     }
 
