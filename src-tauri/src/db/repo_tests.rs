@@ -540,36 +540,47 @@ fn count_matches_the_rows_the_same_query_returns() {
 fn prune_deletes_only_old_read_articles() {
     let db = fixture();
     let day = 24 * 3600;
-    let old = repo::now() - 100 * day;
 
-    // Age every article well past the retention window. Their flags decide.
-    db.with(|conn| {
-        conn.execute("UPDATE articles SET published_at = ?1", [old])?;
-        Ok(())
-    })
-    .unwrap();
+    /// Backdates when an article was read, since prune measures from there.
+    fn read_long_ago(db: &Db, id: i64, days: i64) {
+        db.with(|conn| repo::set_read(conn, &[id], true)).unwrap();
+        db.with(|conn| {
+            conn.execute(
+                "UPDATE articles SET read_at = ?2 WHERE id = ?1",
+                rusqlite::params![id, repo::now() - days * 24 * 3600],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    }
 
     // Fixture flags: rust-sync unread+starred, micro read+saved,
     // container unread, loose unread.
+    db.with(|conn| {
+        conn.execute(
+            "UPDATE articles SET published_at = ?1",
+            [repo::now() - 100 * day],
+        )?;
+        Ok(())
+    })
+    .unwrap();
     let pruned = db.with(|conn| repo::prune_articles(conn, 90)).unwrap();
     assert_eq!(pruned, 0, "read+saved is exempt, and the rest are unread");
 
-    // Make the starred article read: still exempt, because it is starred.
+    // Read long ago but starred: still exempt, because it is starred.
     let starred = db
         .with(|conn| Ok(repo::list_articles(conn, query(Filter::Starred, None), 1, 0)?[0].id))
         .unwrap();
-    db.with(|conn| repo::set_read(conn, &[starred], true))
-        .unwrap();
+    read_long_ago(&db, starred, 100);
     assert_eq!(db.with(|conn| repo::prune_articles(conn, 90)).unwrap(), 0);
 
-    // A plain read article with no flags is the only thing prune may take.
+    // A plain article read long ago is the only thing prune may take.
     let plain = db
         .with(|conn| {
             Ok(repo::list_articles(conn, query(Filter::All, Some("container")), 1, 0)?[0].id)
         })
         .unwrap();
-    db.with(|conn| repo::set_read(conn, &[plain], true))
-        .unwrap();
+    read_long_ago(&db, plain, 100);
     assert_eq!(db.with(|conn| repo::prune_articles(conn, 90)).unwrap(), 1);
     assert!(!titles(&db, Filter::All, None)
         .iter()
@@ -579,18 +590,100 @@ fn prune_deletes_only_old_read_articles() {
 #[test]
 fn prune_keeps_articles_inside_the_retention_window() {
     let db = fixture();
+    let ids: Vec<i64> = db
+        .with(|conn| repo::list_articles(conn, query(Filter::All, None), 100, 0))
+        .unwrap()
+        .into_iter()
+        .map(|a| a.id)
+        .collect();
+
+    // Read just now, and unflagged.
     db.with(|conn| {
-        // Read, unflagged, but recent.
-        conn.execute(
-            "UPDATE articles SET published_at = ?1, is_read = 1, is_starred = 0, is_saved = 0",
-            [repo::now() - 3600],
-        )?;
-        Ok(())
+        conn.execute("UPDATE articles SET is_starred = 0, is_saved = 0", [])?;
+        repo::set_read(conn, &ids, true)
     })
     .unwrap();
 
     assert_eq!(db.with(|conn| repo::prune_articles(conn, 90)).unwrap(), 0);
     assert_eq!(titles(&db, Filter::All, None).len(), 4);
+}
+
+#[test]
+fn prune_measures_from_when_an_article_was_read_not_when_it_was_published() {
+    // The bug this guards against: subscribe to a feed with a backlog, read one
+    // post published two years ago, and it was deleted at the very next launch
+    // — moments after being read, because retention keyed off publication.
+    let db = fixture();
+    let id = db
+        .with(|conn| {
+            Ok(repo::list_articles(conn, query(Filter::All, Some("container")), 1, 0)?[0].id)
+        })
+        .unwrap();
+
+    db.with(|conn| {
+        conn.execute(
+            "UPDATE articles SET published_at = ?2 WHERE id = ?1",
+            rusqlite::params![id, repo::now() - 730 * 24 * 3600],
+        )?;
+        // Read right now.
+        repo::set_read(conn, &[id], true)
+    })
+    .unwrap();
+
+    assert_eq!(
+        db.with(|conn| repo::prune_articles(conn, 90)).unwrap(),
+        0,
+        "an ancient article read today must survive"
+    );
+}
+
+#[test]
+fn un_reading_an_article_restarts_its_retention_window() {
+    let db = fixture();
+    let id = db
+        .with(|conn| {
+            Ok(repo::list_articles(conn, query(Filter::All, Some("container")), 1, 0)?[0].id)
+        })
+        .unwrap();
+
+    // Read long ago, so it is due for deletion...
+    db.with(|conn| {
+        repo::set_read(conn, &[id], true)?;
+        conn.execute(
+            "UPDATE articles SET read_at = ?2 WHERE id = ?1",
+            rusqlite::params![id, repo::now() - 100 * 24 * 3600],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+
+    // ...until the user marks it unread again, which clears the stamp.
+    db.with(|conn| repo::set_read(conn, &[id], false)).unwrap();
+    assert_eq!(db.with(|conn| repo::prune_articles(conn, 90)).unwrap(), 0);
+
+    // Reading it again starts the window from now, not from the old stamp.
+    db.with(|conn| repo::set_read(conn, &[id], true)).unwrap();
+    assert_eq!(db.with(|conn| repo::prune_articles(conn, 90)).unwrap(), 0);
+}
+
+#[test]
+fn mark_filter_read_stamps_read_at_so_those_articles_can_be_pruned() {
+    // A row marked read without a stamp would never be pruned at all, which is
+    // how a "bounded storage" guarantee quietly stops holding.
+    let db = fixture();
+    db.with(|conn| repo::mark_filter_read(conn, Filter::All))
+        .unwrap();
+
+    let unstamped: i64 = db
+        .with(|conn| {
+            Ok(conn.query_row(
+                "SELECT count(*) FROM articles WHERE is_read = 1 AND read_at IS NULL",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(unstamped, 0);
 }
 
 #[test]

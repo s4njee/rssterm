@@ -544,15 +544,22 @@ export class AppStore {
   }
 
   /**
-   * Marks everything in the current list read.
+   * Marks the whole active scope read — the feed, folder or filter.
    *
-   * Scoped to the active filter, not the whole database: "mark all read" while
-   * looking at one feed must not silently clear the other thirty.
+   * Deliberately *not* the visible list: it ignores the search text and the
+   * `--unread` flag, so searching and pressing `M` marks the entire feed rather
+   * than the handful of rows on screen. That is a defensible thing to want, but
+   * it is not what "mark all read" sounds like next to a filtered list, so the
+   * binding is called "mark feed read" and the confirmation names the scope it
+   * actually cleared.
    */
-  async markAllRead() {
+  async markScopeRead() {
+    const scope = this.scope;
     try {
       const changed = await api.markFilterRead(this.activeFilter);
-      this.notify(changed === 0 ? "nothing unread here" : `marked ${changed} read`);
+      this.notify(
+        changed === 0 ? `nothing unread in ${scope}` : `marked ${changed} read in ${scope}`,
+      );
       await Promise.all([this.reloadCounts(), this.loadArticles({ reset: true })]);
     } catch (error) {
       this.fail(error);

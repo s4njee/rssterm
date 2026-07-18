@@ -68,6 +68,21 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE feeds ADD COLUMN consecutive_failures INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE feeds ADD COLUMN last_attempt_at INTEGER;
     "#,
+    // v3 — when an article was read, so retention can key off that.
+    //
+    // Retention previously keyed off `published_at`, which deletes by the wrong
+    // clock entirely: an article published two years ago but fetched and read
+    // today was eligible for deletion at the very next launch, while a feed
+    // shipping a far-future `published_at` was never pruned at all.
+    //
+    // Backfilling with `created_at` is the honest answer for rows that predate
+    // this column: we cannot know when they were read, but we know we could not
+    // have read them before we fetched them. It is also always later than
+    // `published_at`, so nothing becomes eligible sooner than it already was.
+    r#"
+    ALTER TABLE articles ADD COLUMN read_at INTEGER;
+    UPDATE articles SET read_at = created_at WHERE is_read = 1;
+    "#,
 ];
 
 /// Bring `conn` up to the latest schema version. Safe to call on every launch.

@@ -517,6 +517,10 @@ pub fn get_article(conn: &Connection, id: i64) -> Result<ArticleFull> {
 
 /// Sets the read flag on a batch of articles in one statement.
 ///
+/// Also stamps `read_at`, which is what retention prunes on — marking read sets
+/// it to now, marking unread clears it, so un-reading an article genuinely
+/// restarts its retention window rather than leaving it due for deletion.
+///
 /// An empty `ids` is a no-op rather than an error, so callers can hand over a
 /// selection without checking it first. Ids that no longer exist are ignored.
 pub fn set_read(conn: &Connection, ids: &[i64], read: bool) -> Result<()> {
@@ -524,8 +528,13 @@ pub fn set_read(conn: &Connection, ids: &[i64], read: bool) -> Result<()> {
         return Ok(());
     }
     let placeholders = vec!["?"; ids.len()].join(",");
-    let sql = format!("UPDATE articles SET is_read = ? WHERE id IN ({placeholders})");
-    let mut args: Vec<Value> = vec![read.into()];
+    let sql = format!("UPDATE articles SET is_read = ?, read_at = ? WHERE id IN ({placeholders})");
+    let read_at = if read {
+        Value::from(now())
+    } else {
+        Value::Null
+    };
+    let mut args: Vec<Value> = vec![read.into(), read_at];
     args.extend(ids.iter().map(|id| Value::from(*id)));
     conn.execute(&sql, params_from_iter(args))?;
     Ok(())
@@ -548,11 +557,13 @@ pub fn mark_filter_read(conn: &Connection, filter: Filter) -> Result<usize> {
             Some(id.into()),
         ),
     };
-    let sql = format!("UPDATE articles SET is_read = 1 WHERE is_read = 0 AND {clause}");
-    let changed = match arg {
-        Some(value) => conn.execute(&sql, params_from_iter(std::iter::once(value)))?,
-        None => conn.execute(&sql, [])?,
-    };
+    // Stamps `read_at` for the same reason `set_read` does — retention prunes on
+    // it, and a row marked read without one would never be pruned at all.
+    let sql =
+        format!("UPDATE articles SET is_read = 1, read_at = ? WHERE is_read = 0 AND {clause}");
+    let mut args: Vec<Value> = vec![now().into()];
+    args.extend(arg);
+    let changed = conn.execute(&sql, params_from_iter(args))?;
     Ok(changed)
 }
 
@@ -621,18 +632,25 @@ pub fn unread_summary(conn: &Connection) -> Result<UnreadSummary> {
     )?)
 }
 
-/// Deletes read articles older than `retention_days`, returning how many went.
+/// Deletes articles read more than `retention_days` ago, returning how many went.
 ///
 /// Without this the database only ever grows. Starred and saved articles are
 /// exempt: the user asked to keep those, and that is the whole point of the
 /// flags. Unread articles are exempt too — deleting something the user has not
 /// seen is the one unforgivable failure for a reader.
+///
+/// The window is measured from `read_at`, never from `published_at`. Publication
+/// date is the wrong clock: subscribing to a feed with a backlog and reading one
+/// old post would otherwise delete it at the next launch, moments after reading
+/// it, while a feed with a far-future `published_at` would never be pruned at
+/// all. A read row with no `read_at` is left alone rather than guessed at —
+/// failing to prune is a much smaller sin than deleting something wrongly.
 pub fn prune_articles(conn: &Connection, retention_days: i64) -> Result<usize> {
     let cutoff = now() - retention_days * 24 * 3600;
     let deleted = conn.execute(
         "DELETE FROM articles
           WHERE is_read = 1 AND is_starred = 0 AND is_saved = 0
-            AND coalesce(published_at, created_at) < ?1",
+            AND read_at IS NOT NULL AND read_at < ?1",
         params![cutoff],
     )?;
     Ok(deleted)

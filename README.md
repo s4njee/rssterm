@@ -18,8 +18,10 @@ Built with **Rust + Tauri 2** and **Svelte 5**.
 - **Background sync** on a configurable interval (default 15 minutes), with
   conditional GETs so unchanged feeds cost one 304, and backoff for feeds that
   keep failing.
-- **Bounded storage** — read articles are pruned past a retention window
-  (default 90 days). Starred, saved and unread ones are kept regardless.
+- **Bounded storage** — articles are pruned a retention window after you *read*
+  them (default 90 days), never by publication date, so subscribing to a feed
+  with a backlog does not delete what you just read. Starred, saved and unread
+  articles are kept regardless.
 - **Two settings**, and only two. See `src-tauri/src/settings.rs` for the bar a
   third has to clear.
 - Feed HTML is **sanitized in Rust before it is stored**, so no third-party
@@ -37,7 +39,7 @@ Built with **Rust + Tauri 2** and **Svelte 5**.
 | `s` | star |
 | `d` | save for later |
 | `m` | mark read / unread |
-| `M` | mark everything in the current list read |
+| `M` | mark feed read (the whole scope, ignoring any search) |
 | `u` | show unread only |
 | `r` | refresh all feeds |
 | `a` | add a feed |

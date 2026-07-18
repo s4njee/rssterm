@@ -99,10 +99,10 @@ export function installKeyboard(store: AppStore): () => void {
         break;
 
       case "M":
-        // Shifted: destructive-ish and scoped to the whole list, so it should
-        // not sit one fumbled keystroke away from `m`.
+        // Shifted: this clears the whole feed, not the rows on screen, so it
+        // should not sit one fumbled keystroke away from `m`.
         event.preventDefault();
-        void store.markAllRead();
+        void store.markScopeRead();
         break;
 
       case "d":
@@ -184,7 +184,8 @@ export const KEYMAP: Array<{ key: string; label: string }> = [
   { key: "s", label: "star" },
   { key: "d", label: "save for later" },
   { key: "m", label: "mark read / unread" },
-  { key: "M", label: "mark everything in the list read" },
+  // Named for the scope it clears, not the rows on screen: it ignores search.
+  { key: "M", label: "mark feed read" },
   { key: "u", label: "show unread only" },
   { key: "r", label: "refresh feeds" },
   { key: "a", label: "add feed" },

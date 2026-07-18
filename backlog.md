@@ -83,22 +83,30 @@ loader that could reject, and three event listeners `void` it, so a failed
 sidebar read was an unhandled rejection the user never saw; a nested `if
 (reset)` inside `loadArticles` made an outer condition dead on the paging path.
 
-- **B6 (M) `prune_articles` keys off publication time, not read time.**
-  `coalesce(published_at, created_at) < cutoff` means an article *published* two
-  years ago but fetched and read today is eligible for deletion at the very next
-  launch — the user reads it, relaunches, and it is gone. The mirror case is as
-  bad: feeds that ship a far-future `published_at` (not rare) are never pruned
-  at all. Retention should key off when the article was *read*, which needs a
-  `read_at` column and a migration. This is the most consequential item on this
-  list — it is silent, and it deletes.
+- **B6 (M) `prune_articles` keyed off publication time, not read time.** ✅ **done**
+  `coalesce(published_at, created_at) < cutoff` meant an article *published* two
+  years ago but fetched and read today was eligible for deletion at the very next
+  launch — read it, relaunch, gone. The mirror case was as bad: feeds shipping a
+  far-future `published_at` were never pruned at all.
 
-- **B7 (S) `M` marks more read than the user can see.**
-  `markAllRead` passes only the active filter, ignoring the search text and the
-  `--unread` flag — but `list_where` is otherwise the single source of truth for
-  "the current list". Search for `rust`, see three articles, press `M`, and the
-  whole feed is marked read while the toast says a number that does not match
-  anything on screen. Either pass the full `ListQuery`, or say "mark feed read"
-  and stop implying the visible list. Destructive, so it needs a decision.
+  Schema v3 adds `read_at`, stamped by `set_read` and `mark_filter_read` and
+  cleared when an article is marked unread, so un-reading genuinely restarts the
+  window. Retention now measures from it and ignores `published_at` entirely. A
+  read row with no stamp is left alone rather than guessed at — failing to prune
+  is a far smaller sin than deleting wrongly.
+
+  Existing databases backfill `read_at = created_at`: we cannot know when old
+  rows were read, but we know they were not read before they were fetched, and
+  `created_at` is always later than `published_at` — so nothing becomes eligible
+  sooner than it already was.
+
+- **B7 (S) `M` marked more read than the user could see.** ✅ **done**
+  Resolved by naming, not by changing behaviour: `M` still acts on the whole
+  scope and still ignores the search text, but it is now called **mark feed
+  read** instead of "mark everything in the list read", and the confirmation
+  names what it cleared — `marked 2 read in github blog` rather than a bare
+  count that matched nothing on screen. The store method is `markScopeRead`,
+  since the scope may be a folder or filter as well as a feed.
 
 - **B8 (S) `rename_folder` can create duplicate folder names.**
   `create_folder` deliberately reuses an existing folder case-insensitively;
@@ -227,9 +235,9 @@ design's `--unread` copy is true, keyboard-first holds end to end, storage is
 bounded, and the two constants that silently governed the app are now visible
 and changeable.
 
-**Start with B6 and B7.** Both are silent and both destroy data the user did not
-ask to lose, which puts them ahead of any feature. B8–B13 are a tidy afternoon
-after that.
+**B6 and B7 are done** — the two that silently lost data. **B8–B13 are a tidy
+afternoon**, and B10 (inconsistent missing-row handling) is the one most likely
+to bite while building something else.
 
 **F8 (full-text extraction)** is the next feature, on demand — the one users
 will actually feel, and the only remaining item whose complexity is clearly
