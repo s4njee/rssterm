@@ -80,8 +80,15 @@ impl Settings {
     }
 }
 
+/// The `ui_state` row the settings JSON blob lives in.
 const KEY: &str = "settings";
 
+/// Reads the stored settings, falling back to [`Settings::default`].
+///
+/// Never fails on bad data: an unset key, a blob that will not parse, and a
+/// value outside the offered choices all read as the defaults. Settings are not
+/// worth refusing to open the app over, and the defaults are always a working
+/// answer. Only a genuine database error propagates.
 pub fn load(conn: &Connection) -> Result<Settings> {
     let Some(raw) = repo::get_ui_state(conn, KEY)? else {
         return Ok(Settings::default());

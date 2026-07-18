@@ -1,4 +1,15 @@
 <script lang="ts">
+  /**
+   * The application root.
+   *
+   * Owns the single `AppStore`, decides which of the two layouts is showing,
+   * and hosts everything that floats above them — the help overlay, the two
+   * prompts, and the sidebar context menu.
+   *
+   * Both layouts render from the same store, so a resize across the breakpoint
+   * keeps the filter, the selection and the scroll position: the narrow layout
+   * is a different arrangement of this state, not a different mode.
+   */
   import AddFeedModal from "./lib/components/AddFeedModal.svelte";
   import ArticleList from "./lib/components/ArticleList.svelte";
   import ContextMenu, { type MenuItem } from "./lib/components/ContextMenu.svelte";

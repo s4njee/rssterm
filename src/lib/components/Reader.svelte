@@ -1,4 +1,11 @@
 <script lang="ts">
+  /**
+   * The reader pane: breadcrumb, kicker, title, byline, actions, body.
+   *
+   * Renders whatever the feed provided — `contentHtml` if there is any, else
+   * the summary, else a prompt to open the original. The body arrives already
+   * sanitized from Rust; see `ArticleBody`.
+   */
   import ActionChips from "./ActionChips.svelte";
   import ArticleBody from "./ArticleBody.svelte";
   import { readingTime, relativeTime } from "../time";

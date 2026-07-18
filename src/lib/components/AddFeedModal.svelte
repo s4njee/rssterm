@@ -1,4 +1,15 @@
 <script lang="ts">
+  /**
+   * The `$ add` prompt.
+   *
+   * Accepts either a feed URL or a plain site URL — the backend discovers the
+   * feed from the page — so the field is deliberately forgiving about what is
+   * pasted into it.
+   *
+   * `onSubmit` is expected to throw on failure rather than swallow it: a bad
+   * URL is ordinary user input, so the error shows inline and the typed text
+   * survives for correction instead of the prompt closing on a silent no-op.
+   */
   import { errorMessage } from "../api";
   import type { Folder } from "../types";
 

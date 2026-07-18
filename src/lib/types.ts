@@ -12,6 +12,7 @@ export type Filter =
   | { kind: "feed"; id: number }
   | { kind: "folder"; id: number };
 
+/** A sidebar folder. Deleting one leaves its feeds uncategorized, not deleted. */
 export interface Folder {
   id: number;
   name: string;
@@ -21,6 +22,7 @@ export interface Folder {
   unreadCount: number;
 }
 
+/** A subscription. `folderId` is null for feeds at the uncategorized top level. */
 export interface Feed {
   id: number;
   folderId: number | null;
@@ -99,6 +101,11 @@ export interface SettingsSaved {
   pruned: number;
 }
 
+/**
+ * What an OPML import did. `feedsSkipped` counts feeds already subscribed —
+ * normal when re-importing, not a failure. `errors` holds per-feed problems the
+ * import carried on past.
+ */
 export interface ImportReport {
   feedsAdded: number;
   feedsSkipped: number;
@@ -108,11 +115,14 @@ export interface ImportReport {
 
 /* ---- Sync events (backend -> frontend) ---- */
 
+/** Payload of `sync:feed-updated`, emitted once per feed as a sync progresses. */
 export interface SyncFeedUpdated {
   feedId: number;
+  /** Articles inserted by this sync, not the feed's total unread. */
   newCount: number;
 }
 
+/** Payload of `sync:finished`. Sent once per run, whatever the feeds did. */
 export interface SyncFinished {
   /** Unix seconds. */
   syncedAt: number;
@@ -120,11 +130,22 @@ export interface SyncFinished {
   feedsFailed: number;
 }
 
+/**
+ * Payload of `sync:error`. One failing feed does not abort the run, so several
+ * of these can arrive before `sync:finished`. Named `SyncErrorEvent` in Rust.
+ */
 export interface SyncError {
+  /** Null when the failure is not specific to one feed. */
   feedId: number | null;
   message: string;
 }
 
+/**
+ * Names of the sync events the backend emits. Emitted from `src-tauri/src/sync`
+ * and declared in the `events` module of `src-tauri/src/models.rs` — change both
+ * sides together. Payloads are `SyncFeedUpdated`, `SyncFinished` and `SyncError`;
+ * `started` carries none.
+ */
 export const SYNC_EVENTS = {
   started: "sync:started",
   feedUpdated: "sync:feed-updated",
@@ -154,6 +175,9 @@ export const SYNC_INTERVAL_CHOICES: Array<{ value: number; label: string }> = [
   { value: 0, label: "manual only" },
 ];
 
+/** The retention values the backend accepts; anything else is clamped. Keep in
+ *  sync with `RETENTION_CHOICES` in settings.rs. Saving a shorter one deletes
+ *  read articles immediately — see `setSettings`. */
 export const RETENTION_CHOICES: Array<{ value: number; label: string }> = [
   { value: 30, label: "30d" },
   { value: 90, label: "90d" },

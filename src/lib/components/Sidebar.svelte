@@ -1,4 +1,14 @@
 <script lang="ts">
+  /**
+   * Filters, then the folder and feed tree.
+   *
+   * Counts are read straight off each `Feed`/`Folder` rather than a separate
+   * map, so a row and its badge cannot disagree. `summary` supplies only the
+   * three built-in filter totals.
+   *
+   * Also the entry point for feed management: right-clicking a row raises the
+   * context menu the parent owns.
+   */
   import { filterEquals } from "../filter";
   import type { Feed, Filter, Folder, UnreadSummary } from "../types";
 

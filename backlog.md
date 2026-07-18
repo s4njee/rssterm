@@ -69,6 +69,68 @@ These were defects or half-wired features, not new scope.
   then the wait doubles 1h → 16h. Scheduled runs respect it; pressing `r` or
   refreshing one feed ignores it.
 
+## P1b — Found during the documentation pass
+
+Writing a header for every function meant reading every function, which turned
+up more than it fixed. Three were fixed in that pass because they were pure
+cleanup; the rest are recorded here because they change behaviour and deserve a
+decision rather than a drive-by edit.
+
+**Fixed already:** the `toggle*` methods fell back to `currentArticle` without
+checking its id, so a toggle on an article outside the loaded page derived the
+new value from whatever was open in the reader; `reloadCounts` was the one
+loader that could reject, and three event listeners `void` it, so a failed
+sidebar read was an unhandled rejection the user never saw; a nested `if
+(reset)` inside `loadArticles` made an outer condition dead on the paging path.
+
+- **B6 (M) `prune_articles` keys off publication time, not read time.**
+  `coalesce(published_at, created_at) < cutoff` means an article *published* two
+  years ago but fetched and read today is eligible for deletion at the very next
+  launch — the user reads it, relaunches, and it is gone. The mirror case is as
+  bad: feeds that ship a far-future `published_at` (not rare) are never pruned
+  at all. Retention should key off when the article was *read*, which needs a
+  `read_at` column and a migration. This is the most consequential item on this
+  list — it is silent, and it deletes.
+
+- **B7 (S) `M` marks more read than the user can see.**
+  `markAllRead` passes only the active filter, ignoring the search text and the
+  `--unread` flag — but `list_where` is otherwise the single source of truth for
+  "the current list". Search for `rust`, see three articles, press `M`, and the
+  whole feed is marked read while the toast says a number that does not match
+  anything on screen. Either pass the full `ListQuery`, or say "mark feed read"
+  and stop implying the visible list. Destructive, so it needs a decision.
+
+- **B8 (S) `rename_folder` can create duplicate folder names.**
+  `create_folder` deliberately reuses an existing folder case-insensitively;
+  `rename_folder` has no such check, so `Tech` can be renamed to `news` beside an
+  existing `News`. `find_folder_by_name` then returns whichever row SQLite picks,
+  and a later OPML import files feeds into the wrong one.
+
+- **B9 (S) `find_feed_by_url` is exact-match.**
+  Its folder counterpart uses `COLLATE NOCASE`, but feed URLs differing only by
+  trailing slash, scheme or case count as different feeds — so the
+  `DuplicateFeed` guard misses the most common way a user re-adds a feed they
+  already have.
+
+- **B10 (S) Missing-row handling is inconsistent.**
+  `toggle_star`/`toggle_saved`, `get_feed` and `get_article` return `NotFound`
+  for an unknown id; `set_folder_collapsed`, `rename_folder`, `delete_folder`,
+  `rename_feed`, `move_feed` and `remove_feed` all silently report success.
+  Callers cannot tell "renamed" from "that feed is gone".
+
+- **B11 (S) `restoreUiState` loses every preference if one read fails.**
+  The three `getUiState` calls share a `Promise.all`, so one rejection sends
+  filter, selection *and* `unreadOnly` back to defaults.
+
+- **B12 (S) `lastSyncedAt` only ever moves forward.**
+  Removing the last feed leaves the top bar reporting a sync time for feeds that
+  no longer exist.
+
+- **B13 (XS) Cross-boundary naming drift.**
+  The TS interface is `SyncError`, the Rust struct is `SyncErrorEvent` — a grep
+  across the boundary misses it. And `types.ts` says it mirrors `models.rs`, but
+  `SettingsSaved` actually lives in `commands.rs`.
+
 ## P3 — Features with a real case
 
 - **F7 (M) Minimal settings, terminal-style.** ✅ **done**
@@ -165,9 +227,13 @@ design's `--unread` copy is true, keyboard-first holds end to end, storage is
 bounded, and the two constants that silently governed the app are now visible
 and changeable.
 
-**F8 (full-text extraction)** is next, on demand — the one users will actually
-feel, and the only remaining item whose complexity is clearly earned. F9 (dock
-badge) and F10 (signing) are both small and independent.
+**Start with B6 and B7.** Both are silent and both destroy data the user did not
+ask to lose, which puts them ahead of any feature. B8–B13 are a tidy afternoon
+after that.
+
+**F8 (full-text extraction)** is the next feature, on demand — the one users
+will actually feel, and the only remaining item whose complexity is clearly
+earned. F9 (dock badge) and F10 (signing) are both small and independent.
 
 Before adding a third setting, re-read the bar in `settings.rs`. The pressure
 to add "just one more" is exactly what the Not-doing list exists to resist.

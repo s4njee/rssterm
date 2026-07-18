@@ -1,4 +1,11 @@
 <script lang="ts">
+  /**
+   * One row in the article list.
+   *
+   * Shared by both layouts: the narrow layout re-spaces it through `:global`
+   * overrides rather than duplicating the markup, so unread/read/selected
+   * states only exist in one place.
+   */
   import { relativeTime } from "../time";
   import type { ArticleListItem } from "../types";
 

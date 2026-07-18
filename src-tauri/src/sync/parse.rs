@@ -9,14 +9,30 @@ use crate::db::repo::IncomingArticle;
 use crate::error::{AppError, Result};
 use crate::sync::sanitize;
 
+/// One feed document, normalized and ready to store.
 pub struct ParsedFeed {
     /// The feed's own title, used when subscribing.
     pub title: Option<String>,
     /// The human-facing site behind the feed; also the base for relative URLs.
     pub site_url: Option<String>,
+    /// Entries in the order the feed listed them, already sanitized.
     pub articles: Vec<IncomingArticle>,
 }
 
+/// Parses a feed document of any supported format.
+///
+/// `bytes` is the raw response body and `feed_url` is where it came from, used
+/// both to resolve relative links and to tell the feed's self-link apart from
+/// the site it points at.
+///
+/// Article content is sanitized here, so everything in the returned
+/// [`ParsedFeed`] is safe to store and later render. Nothing is written to the
+/// database — the caller decides what is new.
+///
+/// # Errors
+///
+/// [`AppError::Parse`] if the bytes are not a feed at all, which is also how an
+/// HTML page reaches the autodiscovery path in [`super::fetch`].
 pub fn parse(bytes: &[u8], feed_url: &Url) -> Result<ParsedFeed> {
     // base_uri lets feed-rs resolve relative links in XML feeds against the
     // feed's own location.

@@ -7,6 +7,10 @@ use rusqlite::{params, params_from_iter, Connection, OptionalExtension};
 use crate::error::{AppError, Result};
 use crate::models::{ArticleFull, ArticleListItem, Feed, Filter, Folder, UnreadSummary};
 
+/// Current wall-clock time as a Unix timestamp in seconds.
+///
+/// Every timestamp column in the schema is stored in this form, so callers
+/// writing one by hand should use this rather than reaching for chrono.
 pub fn now() -> i64 {
     chrono::Utc::now().timestamp()
 }
@@ -22,6 +26,11 @@ fn escape_like(input: &str) -> String {
 
 /* ---------------- folders ---------------- */
 
+/// Every folder in sidebar order, each carrying its own unread count.
+///
+/// The count is rolled up per folder in SQL so the sidebar never has to fetch
+/// feeds to render a badge. Returns an empty vec when no folders exist —
+/// uncategorized feeds live outside folders and are not represented here.
 pub fn list_folders(conn: &Connection) -> Result<Vec<Folder>> {
     let mut stmt = conn.prepare(
         "SELECT fo.id, fo.name, fo.collapsed, fo.sort_order,
@@ -43,6 +52,14 @@ pub fn list_folders(conn: &Connection) -> Result<Vec<Folder>> {
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
+/// Returns the id of a folder called `name`, creating it if there is not one.
+///
+/// Matching is case-insensitive, so importing an OPML twice does not leave you
+/// with `News` and `news` side by side. New folders sort to the end.
+///
+/// # Errors
+///
+/// [`AppError::Other`] if `name` is empty once trimmed.
 pub fn create_folder(conn: &Connection, name: &str) -> Result<i64> {
     let name = name.trim();
     if name.is_empty() {
@@ -64,6 +81,11 @@ pub fn create_folder(conn: &Connection, name: &str) -> Result<i64> {
     Ok(conn.last_insert_rowid())
 }
 
+/// Looks up a folder id by name, case-insensitively and ignoring surrounding
+/// whitespace.
+///
+/// Returns `None` when there is no such folder; a missing folder is an ordinary
+/// answer here, not an error.
 pub fn find_folder_by_name(conn: &Connection, name: &str) -> Result<Option<i64>> {
     Ok(conn
         .query_row(
@@ -74,6 +96,10 @@ pub fn find_folder_by_name(conn: &Connection, name: &str) -> Result<Option<i64>>
         .optional()?)
 }
 
+/// Persists whether a folder is folded shut in the sidebar, so the tree looks
+/// the same next launch.
+///
+/// A missing `id` updates nothing and is not reported as an error.
 pub fn set_folder_collapsed(conn: &Connection, id: i64, collapsed: bool) -> Result<()> {
     conn.execute(
         "UPDATE folders SET collapsed = ?2 WHERE id = ?1",
@@ -82,6 +108,14 @@ pub fn set_folder_collapsed(conn: &Connection, id: i64, collapsed: bool) -> Resu
     Ok(())
 }
 
+/// Renames a folder, trimming the new name first.
+///
+/// Unlike [`create_folder`] this does not merge with an existing folder of the
+/// same name, so two folders can end up sharing one.
+///
+/// # Errors
+///
+/// [`AppError::Other`] if `name` is empty once trimmed.
 pub fn rename_folder(conn: &Connection, id: i64, name: &str) -> Result<()> {
     let name = name.trim();
     if name.is_empty() {
@@ -121,6 +155,11 @@ fn map_feed(row: &rusqlite::Row) -> rusqlite::Result<Feed> {
     })
 }
 
+/// Every feed in sidebar order, regardless of folder, each with its unread
+/// count.
+///
+/// The sidebar groups these by `folder_id` itself rather than querying per
+/// folder, so one call is enough to draw the whole tree.
 pub fn list_feeds(conn: &Connection) -> Result<Vec<Feed>> {
     let mut stmt = conn.prepare(&format!(
         "SELECT {FEED_COLUMNS} FROM feeds fe ORDER BY fe.sort_order, fe.title"
@@ -129,6 +168,12 @@ pub fn list_feeds(conn: &Connection) -> Result<Vec<Feed>> {
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
+/// One feed, with the same unread count [`list_feeds`] would give it.
+///
+/// # Errors
+///
+/// [`AppError::NotFound`] if no feed has that id — typically because it was
+/// removed while a stale id was still on screen.
 pub fn get_feed(conn: &Connection, id: i64) -> Result<Feed> {
     let mut stmt = conn.prepare(&format!(
         "SELECT {FEED_COLUMNS} FROM feeds fe WHERE fe.id = ?1"
@@ -138,6 +183,11 @@ pub fn get_feed(conn: &Connection, id: i64) -> Result<Feed> {
         .ok_or(AppError::NotFound)
 }
 
+/// Looks up a feed id by its exact feed URL.
+///
+/// The match is byte-for-byte: two URLs differing only by trailing slash or
+/// scheme count as different feeds. Returns `None` when the feed is unknown,
+/// which is how the add-feed flow tells "new" from "already subscribed".
 pub fn find_feed_by_url(conn: &Connection, feed_url: &str) -> Result<Option<i64>> {
     Ok(conn
         .query_row(
@@ -148,6 +198,15 @@ pub fn find_feed_by_url(conn: &Connection, feed_url: &str) -> Result<Option<i64>
         .optional()?)
 }
 
+/// Subscribes to a new feed and returns its id.
+///
+/// `site_url` is the human-facing homepage, and `folder_id` of `None` leaves
+/// the feed uncategorized at the top level. New feeds sort to the end.
+///
+/// # Errors
+///
+/// [`AppError::DuplicateFeed`] if `feed_url` is already subscribed — adding the
+/// same feed twice is a mistake worth surfacing, not a silent no-op.
 pub fn insert_feed(
     conn: &Connection,
     title: &str,
@@ -171,12 +230,25 @@ pub fn insert_feed(
     Ok(conn.last_insert_rowid())
 }
 
+/// Unsubscribes from a feed and destroys everything it brought with it.
+///
+/// All of the feed's articles go too, including starred and saved ones — there
+/// is no orphan store to fall back on, so this is not recoverable. A missing
+/// `id` is a no-op rather than an error.
 pub fn remove_feed(conn: &Connection, id: i64) -> Result<()> {
     // Articles go with it via ON DELETE CASCADE.
     conn.execute("DELETE FROM feeds WHERE id = ?1", params![id])?;
     Ok(())
 }
 
+/// Overrides the title a feed shows in the sidebar.
+///
+/// The new title sticks: syncing does not write the title back from the feed
+/// document, so a rename survives future fetches.
+///
+/// # Errors
+///
+/// [`AppError::Other`] if `title` is empty once trimmed.
 pub fn rename_feed(conn: &Connection, id: i64, title: &str) -> Result<()> {
     let title = title.trim();
     if title.is_empty() {
@@ -189,6 +261,10 @@ pub fn rename_feed(conn: &Connection, id: i64, title: &str) -> Result<()> {
     Ok(())
 }
 
+/// Files a feed under a different folder, or under none.
+///
+/// Passing `None` for `folder_id` moves it back out to the uncategorized top
+/// level — the same state a feed lands in when its folder is deleted.
 pub fn move_feed(conn: &Connection, id: i64, folder_id: Option<i64>) -> Result<()> {
     conn.execute(
         "UPDATE feeds SET folder_id = ?2 WHERE id = ?1",
@@ -198,6 +274,16 @@ pub fn move_feed(conn: &Connection, id: i64, folder_id: Option<i64>) -> Result<(
 }
 
 /// Conditional-GET validators, read before each fetch.
+///
+/// Returns the feed URL along with its stored `ETag` and `Last-Modified`, to be
+/// sent back as `If-None-Match` / `If-Modified-Since` so an unchanged feed
+/// costs a 304 rather than a full download. Either validator is `None` when the
+/// server never supplied one, or before the first successful sync.
+///
+/// # Errors
+///
+/// Fails rather than returning `None` if the feed does not exist; the scheduler
+/// only ever calls this with ids it just read.
 pub fn feed_sync_state(
     conn: &Connection,
     id: i64,
@@ -209,6 +295,12 @@ pub fn feed_sync_state(
     )?)
 }
 
+/// Records a successful fetch: stamps both timestamps, clears any stored error
+/// and resets the failure count so backoff starts fresh.
+///
+/// `etag` and `last_modified` are whatever the response carried, and are stored
+/// verbatim for the next conditional GET; pass `None` when the server sent
+/// neither.
 pub fn mark_feed_synced(
     conn: &Connection,
     id: i64,
@@ -225,6 +317,8 @@ pub fn mark_feed_synced(
     Ok(())
 }
 
+/// Records a failed fetch: stores `error` for display and advances the failure
+/// count that backoff is derived from.
 pub fn mark_feed_error(conn: &Connection, id: i64, error: &str) -> Result<()> {
     // last_synced_at is left alone: the feed's content is still as fresh as
     // its last success, and "synced 4m ago" should not advance on a failure.
@@ -245,6 +339,11 @@ pub struct FeedSyncCandidate {
     pub last_attempt_at: Option<i64>,
 }
 
+/// Every feed's backoff state, for the scheduler to filter.
+///
+/// Deliberately unfiltered: the backoff policy lives in the scheduler, not in
+/// SQL, so it can change without a migration. `last_attempt_at` is `None` for a
+/// feed that has never been tried, which the caller should treat as due now.
 pub fn feed_sync_candidates(conn: &Connection) -> Result<Vec<FeedSyncCandidate>> {
     let mut stmt =
         conn.prepare("SELECT id, consecutive_failures, last_attempt_at FROM feeds ORDER BY id")?;
@@ -319,6 +418,12 @@ fn list_where(query: ListQuery, args: &mut Vec<Value>) -> String {
     sql
 }
 
+/// One page of the list pane, newest first.
+///
+/// Ordering is `published_at DESC, a.id DESC`, and the id tiebreak is what
+/// makes `limit`/`offset` paging safe: feeds routinely publish a batch under
+/// one timestamp, and without it rows could shuffle between pages and be shown
+/// twice or skipped. An empty vec means the offset is past the end.
 pub fn list_articles(
     conn: &Connection,
     query: ListQuery,
@@ -367,6 +472,17 @@ pub fn count_articles(conn: &Connection, query: ListQuery) -> Result<i64> {
     Ok(conn.query_row(&sql, params_from_iter(args), |r| r.get(0))?)
 }
 
+/// The full article for the reader pane, with its feed and folder names joined
+/// in for the header.
+///
+/// `folder_name` is `None` for an uncategorized feed. Reading does not mark
+/// anything read — that is a separate [`set_read`] call, so opening the reader
+/// on a stale id cannot quietly consume an unread.
+///
+/// # Errors
+///
+/// [`AppError::NotFound`] if the article is gone, e.g. pruned or removed with
+/// its feed while its id was still selected.
 pub fn get_article(conn: &Connection, id: i64) -> Result<ArticleFull> {
     conn.query_row(
         "SELECT a.id, a.feed_id, fe.title, fo.name, a.title, a.url, a.author,
@@ -399,6 +515,10 @@ pub fn get_article(conn: &Connection, id: i64) -> Result<ArticleFull> {
     .ok_or(AppError::NotFound)
 }
 
+/// Sets the read flag on a batch of articles in one statement.
+///
+/// An empty `ids` is a no-op rather than an error, so callers can hand over a
+/// selection without checking it first. Ids that no longer exist are ignored.
 pub fn set_read(conn: &Connection, ids: &[i64], read: bool) -> Result<()> {
     if ids.is_empty() {
         return Ok(());
@@ -412,6 +532,11 @@ pub fn set_read(conn: &Connection, ids: &[i64], read: bool) -> Result<()> {
 }
 
 /// Marks every article matching `filter` read. Returns the number changed.
+///
+/// Only unread rows are touched, so the count is the number of articles that
+/// actually flipped and 0 means the filter was already fully read. Note this
+/// ignores any search text and the unread-only toggle: it acts on the whole
+/// filter, not on whatever subset the list pane happens to be showing.
 pub fn mark_filter_read(conn: &Connection, filter: Filter) -> Result<usize> {
     let (clause, arg): (&str, Option<Value>) = match filter {
         Filter::All => ("1 = 1", None),
@@ -432,6 +557,13 @@ pub fn mark_filter_read(conn: &Connection, filter: Filter) -> Result<usize> {
 }
 
 /// Flips `column` for one article and returns the new value.
+///
+/// The column name is interpolated into the SQL, so this must stay private and
+/// only ever be handed a literal.
+///
+/// # Errors
+///
+/// [`AppError::NotFound`] if no article has that id.
 fn toggle_flag(conn: &Connection, id: i64, column: &str) -> Result<bool> {
     // `column` is never user input — only the two literals below.
     let sql = format!("UPDATE articles SET {column} = NOT {column} WHERE id = ?1");
@@ -443,14 +575,35 @@ fn toggle_flag(conn: &Connection, id: i64, column: &str) -> Result<bool> {
     Ok(conn.query_row(&sql, params![id], |r| r.get(0))?)
 }
 
+/// Stars or unstars an article, returning true if it is now starred.
+///
+/// Starred articles are exempt from [`prune_articles`], so this is also how the
+/// user keeps something indefinitely.
+///
+/// # Errors
+///
+/// [`AppError::NotFound`] if no article has that id.
 pub fn toggle_star(conn: &Connection, id: i64) -> Result<bool> {
     toggle_flag(conn, id, "is_starred")
 }
 
+/// Adds or removes an article from the read-later pile, returning true if it is
+/// now saved.
+///
+/// Saved is independent of starred; either one exempts an article from
+/// [`prune_articles`].
+///
+/// # Errors
+///
+/// [`AppError::NotFound`] if no article has that id.
 pub fn toggle_saved(conn: &Connection, id: i64) -> Result<bool> {
     toggle_flag(conn, id, "is_saved")
 }
 
+/// The three counts on the sidebar's pseudo-feeds, in a single round trip.
+///
+/// Counts span every feed and folder. Starred and saved count all such
+/// articles, read or not — unlike `total`, which is unread only.
 pub fn unread_summary(conn: &Connection) -> Result<UnreadSummary> {
     Ok(conn.query_row(
         "SELECT
@@ -554,6 +707,11 @@ pub fn upsert_article(conn: &Connection, feed_id: i64, article: &IncomingArticle
 
 /* ---------------- ui state ---------------- */
 
+/// Reads one entry from the small key/value table that remembers UI choices
+/// across launches.
+///
+/// Returns `None` when the key was never written, which callers should read as
+/// "use the default" rather than as an error.
 pub fn get_ui_state(conn: &Connection, key: &str) -> Result<Option<String>> {
     Ok(conn
         .query_row(
@@ -564,6 +722,10 @@ pub fn get_ui_state(conn: &Connection, key: &str) -> Result<Option<String>> {
         .optional()?)
 }
 
+/// Writes one UI-state entry, overwriting any previous value for `key`.
+///
+/// Values are opaque strings; anything structured is the caller's to encode and
+/// to parse defensively on the way back out.
 pub fn set_ui_state(conn: &Connection, key: &str, value: &str) -> Result<()> {
     conn.execute(
         "INSERT INTO ui_state (key, value) VALUES (?1, ?2)

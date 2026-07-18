@@ -1,4 +1,11 @@
 <script lang="ts">
+  /**
+   * The middle pane: the `$ grep` header, the rows, and the search box.
+   *
+   * Paging is driven from the scroll position rather than a button — the
+   * handler asks for more once the remaining scroll falls under one viewport,
+   * so a long feed fills in before the user reaches the end.
+   */
   import ArticleRow from "./ArticleRow.svelte";
   import type { ArticleListItem } from "../types";
 

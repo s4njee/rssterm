@@ -1,4 +1,12 @@
 <script lang="ts">
+  /**
+   * The reader's action row: star, mark read, save, open.
+   *
+   * Labels stay fixed and colour carries state, per the handoff ("Star →
+   * toggles green ★"). `mark read` is the exception: it names an action whose
+   * meaning inverts, which colour alone cannot express. `open` is disabled
+   * outright when the feed gave the entry no link.
+   */
   import type { ArticleFull } from "../types";
 
   interface Props {

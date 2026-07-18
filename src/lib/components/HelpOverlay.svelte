@@ -1,4 +1,10 @@
 <script lang="ts">
+  /**
+   * The `?` overlay, listing every binding in `KEYMAP`.
+   *
+   * The list is generated from the same array the keyboard controller is
+   * written against, so a binding cannot be added without appearing here.
+   */
   import { KEYMAP } from "../keyboard";
 
   interface Props {

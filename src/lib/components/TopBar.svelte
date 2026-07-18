@@ -1,4 +1,11 @@
 <script lang="ts">
+  /**
+   * The top bar: wordmark, unread total, the two key hints, and sync status.
+   *
+   * `nowMs` is passed in rather than read here so every relative timestamp in
+   * the app re-renders on one shared tick instead of each component keeping
+   * its own timer.
+   */
   import { syncedLabel } from "../time";
   import KeyHint from "./KeyHint.svelte";
 

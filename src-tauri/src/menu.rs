@@ -14,6 +14,9 @@ use crate::db::repo;
 use crate::error::Result;
 use crate::{opml, AppState};
 
+/* Menu item ids. These are matched by [`handle_event`], so a change here has to
+ * be mirrored there — the compiler cannot catch a typo in a string id. */
+
 pub const IMPORT_OPML: &str = "import_opml";
 pub const EXPORT_OPML: &str = "export_opml";
 pub const SETTINGS: &str = "settings";
@@ -28,6 +31,15 @@ pub const OPML_IMPORTED: &str = "opml:imported";
 /// rather than only in a log the user will never read.
 pub const OPML_ERROR: &str = "opml:error";
 
+/// Builds the whole application menu.
+///
+/// Every submenu is rebuilt here, including the ones the platform would
+/// otherwise supply: `set_menu` replaces Tauri's default wholesale, so anything
+/// omitted simply disappears. Edit in particular has to be present or the
+/// add-feed field loses Cmd-V.
+///
+/// Returns the assembled menu for `app.set_menu`; the caller is responsible for
+/// registering [`handle_event`] to act on it.
 pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     let about = PredefinedMenuItem::about(
         app,
@@ -101,6 +113,12 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     Menu::with_items(app, &[&app_menu, &file_menu, &edit_menu, &window_menu])
 }
 
+/// Dispatches a menu click.
+///
+/// `id` is the clicked item's id, matched against the constants above;
+/// anything unrecognised (the predefined items, which the platform handles) is
+/// ignored. Returns immediately — the OPML actions open a file dialog and do
+/// their work in its callback, so nothing here blocks the menu.
 pub fn handle_event<R: Runtime>(app: &AppHandle<R>, id: &str) {
     match id {
         IMPORT_OPML => import(app.clone()),

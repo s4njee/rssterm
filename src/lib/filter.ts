@@ -1,5 +1,11 @@
 import type { Feed, Filter, Folder } from "./types";
 
+/**
+ * Structural equality for two filters — `Filter` is a plain object, so `===`
+ * would report the same feed selected twice as a change and reload the list.
+ *
+ * Only `kind` and, for feed/folder filters, `id` count.
+ */
 export function filterEquals(a: Filter, b: Filter): boolean {
   if (a.kind !== b.kind) return false;
   if ((a.kind === "feed" && b.kind === "feed") || (a.kind === "folder" && b.kind === "folder")) {
