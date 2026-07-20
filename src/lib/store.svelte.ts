@@ -568,7 +568,11 @@ export class AppStore {
   }
 
   /**
-   * Marks the whole active scope read — the feed, folder or filter.
+   * Marks a whole scope read — a feed, a folder, or one of the filters.
+   *
+   * Defaults to the active scope, which is what `M` uses. The sidebar's context
+   * menu passes an explicit filter instead, so right-clicking a feed clears
+   * that feed whatever the list happens to be showing.
    *
    * Deliberately *not* the visible list: it ignores the search text and the
    * `--unread` flag, so searching and pressing `M` marks the entire feed rather
@@ -577,10 +581,12 @@ export class AppStore {
    * binding is called "mark feed read" and the confirmation names the scope it
    * actually cleared.
    */
-  async markScopeRead() {
-    const scope = this.scope;
+  async markScopeRead(filter: Filter = this.activeFilter) {
+    // Named from the filter being cleared, not `this.scope`, or clearing one
+    // feed from the sidebar would report the name of whatever is on screen.
+    const scope = filterLabel(filter, this.feeds, this.folders);
     try {
-      const changed = await api.markFilterRead(this.activeFilter);
+      const changed = await api.markFilterRead(filter);
       this.notify(
         changed === 0 ? `nothing unread in ${scope}` : `marked ${changed} read in ${scope}`,
       );

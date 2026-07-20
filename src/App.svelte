@@ -57,6 +57,10 @@
       x,
       y,
       items: [
+        {
+          label: "mark feed read",
+          action: () => void store.markScopeRead({ kind: "feed", id: feed.id }),
+        },
         { label: "refresh", action: () => void store.refreshFeed(feed.id) },
         {
           label: "rename…",
@@ -104,6 +108,10 @@
       x,
       y,
       items: [
+        {
+          label: "mark folder read",
+          action: () => void store.markScopeRead({ kind: "folder", id: folder.id }),
+        },
         {
           label: "rename…",
           action: () => {

@@ -31,13 +31,9 @@ pub fn run() {
             let dir = app.path().app_data_dir()?;
             let db = Arc::new(Db::open(&dir.join("rssterm.db"))?);
 
-            // The design seed is a development affordance only: it must never
-            // be reachable from a release build, where an empty database is the
-            // correct first-run state.
-            #[cfg(debug_assertions)]
-            if std::env::var("RSSTERM_SEED").is_ok() {
-                db.with(db::seed::seed)?;
-            }
+            // Install the real starter subscriptions once. The marker lets a
+            // user remove any of them later without having it reappear.
+            db.with(db::defaults::install)?;
 
             // Prune once per launch rather than on a timer: it is housekeeping,
             // not a feature, and a long-running window has nothing new to prune.

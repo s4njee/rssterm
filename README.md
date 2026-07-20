@@ -6,6 +6,11 @@ synced reads fine offline.
 
 Built with **Rust + Tauri 2** and **Svelte 5**.
 
+![The three-pane reader](docs/screenshots/reader.png)
+
+> Every screenshot here is the real interface, captured from the browser demo
+> against fixture data — see [Try it without installing](#try-it-without-installing).
+
 ## Features
 
 - **Three-pane desktop reader** — folders/feeds sidebar, article list, reader.
@@ -27,7 +32,12 @@ Built with **Rust + Tauri 2** and **Svelte 5**.
 - Feed HTML is **sanitized in Rust before it is stored**, so no third-party
   script ever reaches the webview.
 
-## Keybindings
+## The keyboard
+
+`?` lists every binding, generated from the same table the key handler is
+written against — so a binding cannot exist without appearing here.
+
+![The help overlay](docs/screenshots/help.png)
 
 | Key | Action |
 |---|---|
@@ -48,25 +58,75 @@ Built with **Rust + Tauri 2** and **Svelte 5**.
 | `esc` | clear search / back |
 | `?` | help overlay |
 
-## Development
+Feeds and folders also have a right-click menu: mark read, refresh, rename,
+move between folders, and unsubscribe.
+
+## Search
+
+`/` filters the list across article titles *and* feed names, composing with
+whichever filter is active. The list header doubles as the status line — it
+shows the query, and the mode line switches to `INSERT` while you type.
+
+![Searching](docs/screenshots/search.png)
+
+## Settings
+
+`,` or ⌘, opens a `$ set` prompt in the same shape as `$ add`, rather than a
+preferences window. There are two settings because only two defaults fail
+enough people to be worth a permanent knob — 15-minute polling is wrong on a
+metered connection, and a retention window *deletes articles*.
+
+Shortening retention prunes immediately and says how many articles went, rather
+than doing it quietly at some later launch.
+
+![The settings prompt](docs/screenshots/settings.png)
+
+## Narrow windows
+
+Below 900px the three panes collapse to the single-column layout from the
+original design, with a bottom nav and a pushed reader screen. It is the same
+components and the same store, so resizing across the breakpoint keeps your
+filter, selection and scroll position.
+
+| List | Reader |
+|---|---|
+| ![Narrow list](docs/screenshots/narrow-list.png) | ![Narrow reader](docs/screenshots/narrow-reader.png) |
+
+## Try it without installing
+
+The frontend runs in a plain browser against an in-memory backend, with no
+Rust, no SQLite and no network:
 
 ```sh
 npm install
+npm run dev          # then open http://localhost:1430
+```
+
+Everything reaches Rust through a single `invoke` function, so standing in for
+that one function is enough to run the whole UI (`src/lib/demo.ts`). It loads
+only when Tauri is absent, so it never ships inside the app.
+
+Append `?scene=` to jump straight to a state — `reader`, `search`, `unread`,
+`help`, `settings`. That is also how the screenshots above are produced:
+
+```sh
+npm run dev              # in one terminal
+npm run screenshots      # regenerates docs/screenshots/
+```
+
+The script drives the real UI and asserts the viewport it got is the one it
+asked for, so the images cannot quietly drift from the interface.
+
+## Development
+
+```sh
 npm run tauri dev
 ```
 
 The dev server runs on **1430** (Tauri's default 1420 is often taken). It is set
 in both `vite.config.ts` and `build.devUrl` in `src-tauri/tauri.conf.json` —
-change both together.
-
-To work on the UI without subscribing to real feeds, seed the database with the
-demo data from the design handoff:
-
-```sh
-RSSTERM_SEED=1 npm run tauri dev
-```
-
-The seed only applies to an empty database, and only in debug builds.
+change both together. On first launch the app subscribes to eight real
+technology and programming feeds. It does not insert fabricated articles.
 
 ### Checks
 
@@ -93,14 +153,16 @@ src/                  Svelte frontend
     api.ts            typed wrappers over the Tauri commands
     store.svelte.ts   application state
     keyboard.ts       the global key map
+    demo.ts           in-memory backend for the browser demo (dev only)
     components/
 src-tauri/src/        Rust backend
   commands.rs         the IPC surface
-  db/                 schema, migrations, repository, dev seed
+  db/                 schema, migrations, repository, first-run defaults
   sync/               fetch (conditional GET), parse, sanitize
   opml.rs             OPML import/export
   settings.rs         the two settings, and the bar for a third
   menu.rs             native menu (Settings, Import/Export OPML)
+scripts/              screenshot generation
 design/               the original design handoff — reference only
 ```
 
@@ -122,8 +184,11 @@ Colours, type and spacing come from that document's token table and live in
   an article never resurfaces it as unread or drops its star.
 - **Unread counts** are SQL aggregates, computed per feed and per folder in one
   place, so the sidebar and top bar cannot disagree.
-- The handoff's headline "55 unread" does not reconcile with its own per-feed
-  numbers, which sum to 57. The seed follows the per-feed numbers.
+- **Retention measures from when you read an article**, not when it was
+  published. The two are very different for a feed with a backlog.
+- **No native dialogs.** This webview implements neither `window.prompt` nor
+  `window.confirm`, and they fail in opposite directions — one returns null,
+  the other returns *true*. Renames and confirmations use an in-app prompt.
 
 ## Licence
 

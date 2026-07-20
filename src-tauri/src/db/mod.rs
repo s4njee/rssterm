@@ -5,9 +5,9 @@
 //! must not hold the guard across an `.await`; `Db::with` makes that hard to do
 //! by accident.
 
+pub mod defaults;
 pub mod repo;
 pub mod schema;
-pub mod seed;
 
 #[cfg(test)]
 mod repo_tests;
