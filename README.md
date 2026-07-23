@@ -6,7 +6,7 @@ synced reads fine offline.
 
 Built with **Rust + Tauri 2** and **Svelte 5**.
 
-![The three-pane reader](docs/screenshots/reader.png)
+![rssterm showing the feed sidebar and unread Hacker News articles](rssterm.png)
 
 > Every screenshot here is the real interface, captured from the browser demo
 > against fixture data — see [Try it without installing](#try-it-without-installing).
