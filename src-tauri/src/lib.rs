@@ -71,6 +71,7 @@ pub fn run() {
             commands::list_articles,
             commands::count_articles,
             commands::get_article,
+            commands::fetch_hn_comments,
             commands::set_read,
             commands::mark_filter_read,
             commands::toggle_star,

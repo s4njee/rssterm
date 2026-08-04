@@ -9,6 +9,7 @@ use crate::models::{
     ArticleFull, ArticleListItem, Feed, Filter, Folder, ImportReport, UnreadSummary,
 };
 use crate::settings::{self, Settings};
+use crate::sync::hn::HnCommentsResponse;
 use crate::{opml, sync, AppState};
 
 /// Pagination guard: a runaway `limit` would serialize the whole database
@@ -82,6 +83,20 @@ pub async fn count_articles(
 #[tauri::command]
 pub async fn get_article(state: State<'_, AppState>, id: i64) -> Result<ArticleFull> {
     state.db.with(|conn| repo::get_article(conn, id))
+}
+
+#[tauri::command]
+pub async fn fetch_hn_comments(
+    state: State<'_, AppState>,
+    article_id: i64,
+) -> Result<Option<HnCommentsResponse>> {
+    let article = state.db.with(|conn| repo::get_article(conn, article_id))?;
+    let content = article
+        .content_html
+        .as_deref()
+        .or(article.summary.as_deref())
+        .unwrap_or("");
+    Ok(sync::hn::fetch_comments_for_article(content).await)
 }
 
 #[tauri::command]

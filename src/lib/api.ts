@@ -9,6 +9,7 @@ import type {
   Feed,
   Filter,
   Folder,
+  HnCommentsResponse,
   ImportReport,
   Settings,
   SettingsSaved,
@@ -110,6 +111,13 @@ export const countArticles = (
  * error when the id has since been removed or pruned.
  */
 export const getArticle = (id: number) => invoke<ArticleFull>("get_article", { id });
+
+/**
+ * Fetches HN comments on demand for an article. Returns null if the article
+ * is not an HN article or has no comments.
+ */
+export const fetchHnComments = (articleId: number) =>
+  invoke<HnCommentsResponse | null>("fetch_hn_comments", { articleId });
 
 /* ---- article state ---- */
 

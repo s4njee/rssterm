@@ -1,0 +1,237 @@
+//! Hacker News feed enrichment.
+//!
+//! The HN RSS feed ships minimal content: the article `url` is the external
+//! story link, and the description body contains only a "Comments" link to the
+//! HN discussion page.
+//!
+//! At sync time we only add the "Read full article" link (no network calls).
+//! Comments are fetched on demand via [`fetch_comments_for_article`] when the
+//! user opens an article in the reader.
+
+use std::sync::OnceLock;
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use url::Url;
+
+use crate::db::repo::IncomingArticle;
+
+const HN_HOST: &str = "news.ycombinator.com";
+const HN_API_ROOT: &str = "https://hacker-news.firebaseio.com/v0";
+const API_TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_TOP_COMMENTS: usize = 15;
+
+fn hn_api_client() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .user_agent(concat!("rssterm/", env!("CARGO_PKG_VERSION")))
+            .timeout(API_TIMEOUT)
+            .build()
+            .expect("building HN API client cannot fail with a static config")
+    })
+}
+
+pub fn is_hn_feed(feed_url: &Url) -> bool {
+    feed_url.host_str() == Some(HN_HOST)
+}
+
+/// Extracts the HN item id from a ycombinator link in the given HTML.
+pub fn extract_hn_item_id(html: &str) -> Option<u64> {
+    let lower = html.to_lowercase();
+    let mut pos = 0;
+
+    while let Some(start) = lower[pos..].find("href=\"") {
+        let abs_start = pos + start + 6;
+        if let Some(end) = html[abs_start..].find('"') {
+            let url = &html[abs_start..abs_start + end];
+            if url.contains("ycombinator.com/item?id=") {
+                if let Some(id) = extract_item_id_from_url(url) {
+                    return Some(id);
+                }
+            }
+            pos = abs_start + end + 1;
+        } else {
+            break;
+        }
+    }
+    None
+}
+
+fn extract_item_id_from_url(url: &str) -> Option<u64> {
+    Url::parse(url).ok().and_then(|u| {
+        u.query_pairs()
+            .find(|(k, _)| k == "id")
+            .and_then(|(_, v)| v.parse().ok())
+    })
+}
+
+/* ---- Sync-time enrichment (no network calls) ---- */
+
+/// Adds the "Read full article" link to HN articles at sync time.
+/// No API calls — just restructures the existing content.
+pub fn enrich_article(article: &mut IncomingArticle) {
+    let body = article
+        .content_html
+        .as_deref()
+        .or(article.summary.as_deref())
+        .unwrap_or("");
+
+    if extract_hn_item_id(body).is_none() {
+        return;
+    }
+
+    let mut html = String::with_capacity(body.len() + 256);
+
+    if let Some(url) = article.url.as_deref() {
+        if !url.contains(HN_HOST) {
+            html.push_str("<div class=\"hn-story-link\">");
+            html.push_str("<a href=\"");
+            html.push_str(url);
+            html.push_str("\">Read full article \u{2192}</a>");
+            html.push_str("</div>");
+        }
+    }
+
+    html.push_str(body);
+    article.content_html = Some(html);
+}
+
+/* ---- On-demand comment fetching ---- */
+
+/// A single HN comment, ready to render in the frontend.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HnComment {
+    pub author: String,
+    /// Sanitized HTML.
+    pub text_html: String,
+    pub time_ago: String,
+    pub reply_count: usize,
+}
+
+/// Response from the on-demand comment fetch.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HnCommentsResponse {
+    pub total: u64,
+    pub comments: Vec<HnComment>,
+    pub hn_url: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[allow(dead_code)]
+struct HnItem {
+    #[serde(default)]
+    id: u64,
+    #[serde(default)]
+    by: Option<String>,
+    #[serde(default)]
+    text: Option<String>,
+    #[serde(default)]
+    time: Option<u64>,
+    #[serde(default)]
+    kids: Option<Vec<u64>>,
+    #[serde(default)]
+    descendants: Option<u64>,
+    #[serde(default)]
+    deleted: Option<bool>,
+    #[serde(default)]
+    dead: Option<bool>,
+}
+
+async fn fetch_item(id: u64) -> Option<HnItem> {
+    let url = format!("{HN_API_ROOT}/item/{id}.json");
+    let resp = hn_api_client().get(&url).send().await.ok()?;
+    let item: HnItem = resp.json().await.ok()?;
+    if item.deleted == Some(true) || item.dead == Some(true) {
+        return None;
+    }
+    Some(item)
+}
+
+/// Fetches top-level comments for an HN story. Called on demand when the user
+/// opens an article, not during sync.
+pub async fn fetch_comments_for_article(content_html: &str) -> Option<HnCommentsResponse> {
+    let item_id = extract_hn_item_id(content_html)?;
+
+    let story = fetch_item(item_id).await?;
+    let kids = story.kids.unwrap_or_default();
+    let total = story.descendants.unwrap_or(kids.len() as u64);
+    let hn_url = format!("https://{HN_HOST}/item?id={item_id}");
+
+    if kids.is_empty() {
+        return Some(HnCommentsResponse {
+            total,
+            comments: Vec::new(),
+            hn_url,
+        });
+    }
+
+    use std::sync::Arc;
+    use tokio::sync::Semaphore;
+
+    let limit = kids.len().min(MAX_TOP_COMMENTS);
+    let semaphore = Arc::new(Semaphore::new(5));
+    let mut tasks = tokio::task::JoinSet::new();
+
+    for &kid in kids.iter().take(limit) {
+        let semaphore = semaphore.clone();
+        tasks.spawn(async move {
+            let _permit = semaphore.acquire().await.expect("semaphore is open");
+            fetch_item(kid).await
+        });
+    }
+
+    let mut comments = Vec::new();
+    while let Some(result) = tasks.join_next().await {
+        if let Ok(Some(item)) = result {
+            let text_html = sanitize_comment_text(item.text.as_deref().unwrap_or("[deleted]"));
+            comments.push((
+                item.time.unwrap_or(0),
+                HnComment {
+                    author: item.by.unwrap_or_else(|| "unknown".into()),
+                    text_html,
+                    time_ago: time_ago(item.time.unwrap_or(0)),
+                    reply_count: item.kids.as_ref().map_or(0, |k| k.len()),
+                },
+            ));
+        }
+    }
+
+    comments.sort_by_key(|(ts, _)| *ts);
+    let comments = comments.into_iter().map(|(_, c)| c).collect();
+
+    Some(HnCommentsResponse {
+        total,
+        comments,
+        hn_url,
+    })
+}
+
+fn sanitize_comment_text(raw: &str) -> String {
+    use ammonia::Builder;
+    use std::collections::HashSet;
+
+    let schemes: HashSet<&str> = ["http", "https"].into_iter().collect();
+    Builder::default()
+        .rm_tags(["script", "style", "iframe", "object", "embed", "form", "input", "button"])
+        .url_schemes(schemes)
+        .clean(raw)
+        .to_string()
+}
+
+fn time_ago(ts: u64) -> String {
+    let now = chrono::Utc::now().timestamp() as u64;
+    let diff = now.saturating_sub(ts);
+
+    if diff < 60 {
+        format!("{}s ago", diff)
+    } else if diff < 3600 {
+        format!("{}m ago", diff / 60)
+    } else if diff < 86400 {
+        format!("{}h ago", diff / 3600)
+    } else {
+        format!("{}d ago", diff / 86400)
+    }
+}

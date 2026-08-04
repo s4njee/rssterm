@@ -178,4 +178,18 @@
     color: var(--text-primary);
     font-weight: 700;
   }
+
+  /* --- HN --- */
+
+  .body :global(.hn-story-link) {
+    margin-bottom: 24px;
+    padding: 10px 14px;
+    border: 1px solid var(--accent);
+    display: inline-block;
+  }
+
+  .body :global(.hn-story-link a) {
+    font-weight: 700;
+    font-size: 15px;
+  }
 </style>

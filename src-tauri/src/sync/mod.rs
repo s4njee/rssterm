@@ -1,6 +1,7 @@
 //! The sync engine: fetch, parse, store, and tell the UI about it.
 
 pub mod fetch;
+pub mod hn;
 pub mod parse;
 pub mod sanitize;
 
@@ -74,7 +75,13 @@ async fn sync_feed(db: &Db, feed_id: i64) -> Result<usize> {
         } => (bytes, etag, last_modified),
     };
 
-    let parsed = parse::parse(&bytes, &url)?;
+    let mut parsed = parse::parse(&bytes, &url)?;
+
+    if hn::is_hn_feed(&url) {
+        for article in &mut parsed.articles {
+            hn::enrich_article(article);
+        }
+    }
 
     let new_count = db.with(|conn| {
         // One transaction per feed: a feed's articles land all-or-nothing, so a
@@ -272,7 +279,14 @@ pub async fn add_feed(db: &Db, input: &str, folder_id: Option<i64>) -> Result<Fe
         return Err(AppError::DuplicateFeed(feed_url.to_string()));
     }
 
-    let parsed = parse::parse(&bytes, &feed_url)?;
+    let mut parsed = parse::parse(&bytes, &feed_url)?;
+
+    if hn::is_hn_feed(&feed_url) {
+        for article in &mut parsed.articles {
+            hn::enrich_article(article);
+        }
+    }
+
     let title = parsed
         .title
         .clone()

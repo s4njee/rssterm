@@ -15,7 +15,7 @@ const TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_BODY_BYTES: u64 = 16 * 1024 * 1024;
 
 /// One client for the whole app, so connections and DNS are pooled across syncs.
-fn client() -> &'static reqwest::Client {
+pub(crate) fn client() -> &'static reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
     CLIENT.get_or_init(|| {
         reqwest::Client::builder()

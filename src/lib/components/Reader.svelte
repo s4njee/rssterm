@@ -9,7 +9,8 @@
   import ActionChips from "./ActionChips.svelte";
   import ArticleBody from "./ArticleBody.svelte";
   import { readingTime, relativeTime } from "../time";
-  import type { ArticleFull } from "../types";
+  import { fetchHnComments } from "../api";
+  import type { ArticleFull, HnCommentsResponse } from "../types";
 
   interface Props {
     article: ArticleFull | null;
@@ -50,6 +51,43 @@
       : [],
   );
   let bodyHtml = $derived(article?.contentHtml || article?.summary || "");
+
+  let isHnArticle = $derived(
+    !!article && (bodyHtml.includes("ycombinator.com/item?id=") || article.feedTitle.toLowerCase().includes("hacker news")),
+  );
+
+  let hnComments: HnCommentsResponse | null = $state(null);
+  let hnCommentsLoading = $state(false);
+  let hnCommentsArticleId: number | null = $state(null);
+
+  $effect(() => {
+    const id = article?.id ?? null;
+    if (!id || !isHnArticle) {
+      hnComments = null;
+      hnCommentsArticleId = null;
+      return;
+    }
+    if (hnCommentsArticleId === id) return;
+    hnCommentsArticleId = id;
+    hnComments = null;
+    hnCommentsLoading = true;
+    fetchHnComments(id)
+      .then((result) => {
+        if (hnCommentsArticleId === id) {
+          hnComments = result;
+        }
+      })
+      .catch(() => {
+        if (hnCommentsArticleId === id) {
+          hnComments = null;
+        }
+      })
+      .finally(() => {
+        if (hnCommentsArticleId === id) {
+          hnCommentsLoading = false;
+        }
+      });
+  });
 
   let pane: HTMLElement | undefined = $state();
   let scrolledArticleId: number | null = null;
@@ -101,6 +139,41 @@
       {:else}
         <div class="placeholder inline">
           this feed provides no content — press [o] to open the original
+        </div>
+      {/if}
+
+      {#if isHnArticle}
+        <div class="hn-comments-section">
+          {#if hnCommentsLoading}
+            <div class="hn-loading">loading comments…</div>
+          {:else if hnComments && hnComments.comments.length > 0}
+            <div class="hn-comments-header">
+              <span class="hn-comments-count">{hnComments.total} comments</span>
+              <a class="hn-link" href={hnComments.hnUrl} onclick={(e) => { e.preventDefault(); onLinkClick(hnComments!.hnUrl); }}>view on HN ↗</a>
+            </div>
+            {#each hnComments.comments as comment}
+              <div class="hn-comment">
+                <div class="hn-comment-meta">
+                  <em class="hn-author">{comment.author}</em>
+                  <span>·</span>
+                  <span>{comment.timeAgo}</span>
+                  {#if comment.replyCount > 0}
+                    <span>·</span>
+                    <span>{comment.replyCount} repl{comment.replyCount === 1 ? "y" : "ies"}</span>
+                  {/if}
+                </div>
+                <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+                <div class="hn-comment-body" onclick={(e) => {
+                  const anchor = (e.target as HTMLElement).closest("a");
+                  if (anchor) { e.preventDefault(); const href = anchor.getAttribute("href"); if (href) onLinkClick(href); }
+                }}>
+                  {@html comment.textHtml}
+                </div>
+              </div>
+            {/each}
+          {:else if hnComments && hnComments.total === 0}
+            <div class="hn-loading">no comments yet</div>
+          {/if}
         </div>
       {/if}
     </div>
@@ -163,5 +236,87 @@
 
   .placeholder.inline {
     padding: 0;
+  }
+
+  .hn-comments-section {
+    margin-top: 38px;
+    padding-top: 24px;
+    border-top: 1px solid var(--border);
+  }
+
+  .hn-loading {
+    color: var(--text-dim);
+    font-size: var(--fs-list);
+    padding: 8px 0;
+  }
+
+  .hn-comments-header {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 18px;
+  }
+
+  .hn-comments-count {
+    font-weight: 700;
+    font-size: 15px;
+    color: var(--text-primary);
+  }
+
+  .hn-link {
+    font-size: var(--fs-meta);
+    color: var(--accent);
+  }
+
+  .hn-comment {
+    margin-bottom: 18px;
+    padding: 12px 14px;
+    background: var(--bg-panel);
+    border: 1px solid var(--border);
+  }
+
+  .hn-comment-meta {
+    font-size: var(--fs-meta);
+    color: var(--text-faint);
+    margin-bottom: 8px;
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .hn-author {
+    color: var(--text-secondary);
+  }
+
+  .hn-comment-body {
+    font-size: var(--fs-list);
+    line-height: 1.7;
+    color: var(--text-body);
+  }
+
+  .hn-comment-body :global(p) {
+    margin: 0 0 10px;
+  }
+
+  .hn-comment-body :global(p:last-child) {
+    margin-bottom: 0;
+  }
+
+  .hn-comment-body :global(a) {
+    color: var(--accent);
+  }
+
+  .hn-comment-body :global(code) {
+    font-family: var(--font-mono);
+    font-size: 12px;
+  }
+
+  .hn-comment-body :global(pre) {
+    background: var(--bg-panel);
+    border: 1px solid var(--border);
+    padding: 10px 12px;
+    overflow-x: auto;
+    font-size: 12px;
+    margin: 8px 0;
   }
 </style>

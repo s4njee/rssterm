@@ -212,3 +212,21 @@ export const RETENTION_CHOICES: Array<{ value: number; label: string }> = [
   { value: 365, label: "1y" },
   { value: 0, label: "forever" },
 ];
+
+/* ---- HN comments (on-demand) ---- */
+
+/** A single HN comment. Mirrors `HnComment` in `src-tauri/src/sync/hn.rs`. */
+export interface HnComment {
+  author: string;
+  /** Sanitized HTML. */
+  textHtml: string;
+  timeAgo: string;
+  replyCount: number;
+}
+
+/** Response from the on-demand HN comment fetch. */
+export interface HnCommentsResponse {
+  total: number;
+  comments: HnComment[];
+  hnUrl: string;
+}
