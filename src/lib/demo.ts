@@ -13,7 +13,7 @@
  * The data is the set from the original design handoff, which is what the
  * layout was drawn against.
  */
-import type { ArticleFull, ArticleListItem, Feed, Filter, Folder, Settings } from "./types";
+import type { ArticleFull, ArticleListItem, Feed, Filter, Folder, HnComment, HnCommentsResponse, Settings } from "./types";
 
 const MINUTE = 60;
 const HOUR = 60 * MINUTE;
@@ -72,6 +72,11 @@ const GENERIC_BODY = (title: string) => `
 <p>Everything else recedes.</p>
 `;
 
+const HN_BODY = `
+<div class="hn-story-link"><a href="https://example.com/show-hn-sync-engine">read full article</a></div>
+<div class="hn-comments-link"><p><a href="https://news.ycombinator.com/item?id=12345">Comments</a></p></div>
+`;
+
 /** feedId, title, age in seconds, read, starred, saved, author */
 const SEED: Array<[number, string, number, boolean, boolean, boolean, string]> = [
   [1, "Show HN: a local-first sync engine written in Rust", 18 * MINUTE, false, false, false, "swyx"],
@@ -108,7 +113,7 @@ const articles: DemoArticle[] = SEED.map(
       isSaved,
       author,
       url: `${feed.siteUrl}/${index}`,
-      contentHtml: title.startsWith("Designing calm") ? CALM_BODY : GENERIC_BODY(title),
+      contentHtml: title.startsWith("Designing calm") ? CALM_BODY : title.startsWith("Show HN") ? HN_BODY : GENERIC_BODY(title),
     };
   },
 );
@@ -275,6 +280,58 @@ const commands: Record<string, (args: Args) => unknown> = {
     window.open(a.url as string, "_blank", "noopener");
   },
   export_opml: () => "<opml version=\"2.0\"><body/></opml>",
+
+  fetch_hn_comments: (a): HnCommentsResponse | null => {
+    const article = articles.find((item) => item.id === a.articleId);
+    if (!article || !article.contentHtml.includes("ycombinator.com/item?id=")) return null;
+    const comments: HnComment[] = [
+      {
+        author: "pushcx",
+        textHtml: "<p>This is a great approach. The local-first model is where things are heading.</p>",
+        timeAgo: "2h ago",
+        replyCount: 2,
+        children: [
+          {
+            author: "tptacek",
+            textHtml: "<p>Agreed. The sync semantics are what make or break these systems though.</p>",
+            timeAgo: "1h ago",
+            replyCount: 0,
+            children: [],
+          },
+          {
+            author: "cperciva",
+            textHtml: "<p>How does it handle conflicts when two devices edit the same article?</p>",
+            timeAgo: "45m ago",
+            replyCount: 1,
+            children: [
+              {
+                author: "swyx",
+                textHtml: "<p>Last-write-wins for metadata, CRDT for content. We document the tradeoffs in the README.</p>",
+                timeAgo: "30m ago",
+                replyCount: 0,
+                children: [],
+              },
+            ],
+          },
+        ],
+      },
+      {
+        author: "dang",
+        textHtml: "<p>Interesting project. Have you considered how this interacts with RSS readers that already have offline support?</p>",
+        timeAgo: "1h ago",
+        replyCount: 0,
+        children: [],
+      },
+      {
+        author: "nilaypatel",
+        textHtml: "<p>The Rust implementation is clean. I especially like the semaphore-based concurrency control for HN comments.</p>",
+        timeAgo: "30m ago",
+        replyCount: 0,
+        children: [],
+      },
+    ];
+    return { total: 8, comments, hnUrl: "https://news.ycombinator.com/item?id=12345" };
+  },
 };
 
 /**
@@ -324,6 +381,10 @@ function applyScene(scene: string) {
 
     case "settings":
       press(",");
+      break;
+
+    case "hn":
+      document.querySelector<HTMLElement>('[data-article-id="100"]')?.click();
       break;
   }
 }

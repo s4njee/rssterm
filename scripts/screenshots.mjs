@@ -31,6 +31,7 @@ const SCALE = 2;
 
 const SHOTS = [
   { name: "reader", scene: "reader", width: 1420, height: 900 },
+  { name: "hn", scene: "hn", width: 1420, height: 900 },
   { name: "search", scene: "search", width: 1420, height: 900 },
   { name: "help", scene: "help", width: 1420, height: 900 },
   { name: "settings", scene: "settings", width: 1420, height: 900 },

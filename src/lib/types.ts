@@ -222,6 +222,7 @@ export interface HnComment {
   textHtml: string;
   timeAgo: string;
   replyCount: number;
+  children: HnComment[];
 }
 
 /** Response from the on-demand HN comment fetch. */

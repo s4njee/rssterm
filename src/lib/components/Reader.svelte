@@ -10,7 +10,7 @@
   import ArticleBody from "./ArticleBody.svelte";
   import { readingTime, relativeTime } from "../time";
   import { fetchHnComments } from "../api";
-  import type { ArticleFull, HnCommentsResponse } from "../types";
+  import type { ArticleFull, HnCommentsResponse, HnComment } from "../types";
 
   interface Props {
     article: ArticleFull | null;
@@ -108,6 +108,34 @@
   });
 </script>
 
+{#snippet renderComment(comment: HnComment)}
+  <div class="hn-comment">
+    <div class="hn-comment-meta">
+      <em class="hn-author">{comment.author}</em>
+      <span>·</span>
+      <span>{comment.timeAgo}</span>
+      {#if comment.replyCount > 0 && comment.children.length === 0}
+        <span>·</span>
+        <span>{comment.replyCount} repl{comment.replyCount === 1 ? "y" : "ies"}</span>
+      {/if}
+    </div>
+    <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+    <div class="hn-comment-body" onclick={(e) => {
+      const anchor = (e.target as HTMLElement).closest("a");
+      if (anchor) { e.preventDefault(); const href = anchor.getAttribute("href"); if (href) onLinkClick(href); }
+    }}>
+      {@html comment.textHtml}
+    </div>
+    {#if comment.children.length > 0}
+      <div class="hn-children">
+        {#each comment.children as child}
+          {@render renderComment(child)}
+        {/each}
+      </div>
+    {/if}
+  </div>
+{/snippet}
+
 <article class="reader scroll" bind:this={pane} data-reader-scroll>
   {#if loading}
     <div class="placeholder">loading…</div>
@@ -152,24 +180,7 @@
               <a class="hn-link" href={hnComments.hnUrl} onclick={(e) => { e.preventDefault(); onLinkClick(hnComments!.hnUrl); }}>view on HN ↗</a>
             </div>
             {#each hnComments.comments as comment}
-              <div class="hn-comment">
-                <div class="hn-comment-meta">
-                  <em class="hn-author">{comment.author}</em>
-                  <span>·</span>
-                  <span>{comment.timeAgo}</span>
-                  {#if comment.replyCount > 0}
-                    <span>·</span>
-                    <span>{comment.replyCount} repl{comment.replyCount === 1 ? "y" : "ies"}</span>
-                  {/if}
-                </div>
-                <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-                <div class="hn-comment-body" onclick={(e) => {
-                  const anchor = (e.target as HTMLElement).closest("a");
-                  if (anchor) { e.preventDefault(); const href = anchor.getAttribute("href"); if (href) onLinkClick(href); }
-                }}>
-                  {@html comment.textHtml}
-                </div>
-              </div>
+              {@render renderComment(comment)}
             {/each}
           {:else if hnComments && hnComments.total === 0}
             <div class="hn-loading">no comments yet</div>
@@ -273,6 +284,24 @@
     padding: 12px 14px;
     background: var(--bg-panel);
     border: 1px solid var(--border);
+  }
+
+  .hn-children {
+    margin-top: 14px;
+    margin-left: 16px;
+    padding-left: 14px;
+    border-left: 2px solid var(--border);
+  }
+
+  .hn-children .hn-comment {
+    margin-bottom: 14px;
+    background: transparent;
+    border: none;
+    padding: 8px 0;
+  }
+
+  .hn-children .hn-comment:last-child {
+    margin-bottom: 0;
   }
 
   .hn-comment-meta {

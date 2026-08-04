@@ -77,10 +77,8 @@ async fn sync_feed(db: &Db, feed_id: i64) -> Result<usize> {
 
     let mut parsed = parse::parse(&bytes, &url)?;
 
-    if hn::is_hn_feed(&url) {
-        for article in &mut parsed.articles {
-            hn::enrich_article(article);
-        }
+    for article in &mut parsed.articles {
+        hn::enrich_article(article);
     }
 
     let new_count = db.with(|conn| {
@@ -281,10 +279,8 @@ pub async fn add_feed(db: &Db, input: &str, folder_id: Option<i64>) -> Result<Fe
 
     let mut parsed = parse::parse(&bytes, &feed_url)?;
 
-    if hn::is_hn_feed(&feed_url) {
-        for article in &mut parsed.articles {
-            hn::enrich_article(article);
-        }
+    for article in &mut parsed.articles {
+        hn::enrich_article(article);
     }
 
     let title = parsed

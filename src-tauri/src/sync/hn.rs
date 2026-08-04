@@ -20,6 +20,8 @@ const HN_HOST: &str = "news.ycombinator.com";
 const HN_API_ROOT: &str = "https://hacker-news.firebaseio.com/v0";
 const API_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_TOP_COMMENTS: usize = 15;
+const MAX_COMMENT_DEPTH: usize = 5;
+const MAX_CHILDREN_PER_COMMENT: usize = 10;
 
 fn hn_api_client() -> &'static reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
@@ -30,10 +32,6 @@ fn hn_api_client() -> &'static reqwest::Client {
             .build()
             .expect("building HN API client cannot fail with a static config")
     })
-}
-
-pub fn is_hn_feed(feed_url: &Url) -> bool {
-    feed_url.host_str() == Some(HN_HOST)
 }
 
 /// Extracts the HN item id from a ycombinator link in the given HTML.
@@ -88,12 +86,14 @@ pub fn enrich_article(article: &mut IncomingArticle) {
             html.push_str("<div class=\"hn-story-link\">");
             html.push_str("<a href=\"");
             html.push_str(url);
-            html.push_str("\">Read full article \u{2192}</a>");
+            html.push_str("\">read full article</a>");
             html.push_str("</div>");
         }
     }
 
+    html.push_str("<div class=\"hn-comments-link\">");
     html.push_str(body);
+    html.push_str("</div>");
     article.content_html = Some(html);
 }
 
@@ -108,6 +108,7 @@ pub struct HnComment {
     pub text_html: String,
     pub time_ago: String,
     pub reply_count: usize,
+    pub children: Vec<HnComment>,
 }
 
 /// Response from the on-demand comment fetch.
@@ -177,25 +178,13 @@ pub async fn fetch_comments_for_article(content_html: &str) -> Option<HnComments
 
     for &kid in kids.iter().take(limit) {
         let semaphore = semaphore.clone();
-        tasks.spawn(async move {
-            let _permit = semaphore.acquire().await.expect("semaphore is open");
-            fetch_item(kid).await
-        });
+        tasks.spawn(async move { fetch_comment_tree(kid, 0, semaphore).await });
     }
 
     let mut comments = Vec::new();
     while let Some(result) = tasks.join_next().await {
-        if let Ok(Some(item)) = result {
-            let text_html = sanitize_comment_text(item.text.as_deref().unwrap_or("[deleted]"));
-            comments.push((
-                item.time.unwrap_or(0),
-                HnComment {
-                    author: item.by.unwrap_or_else(|| "unknown".into()),
-                    text_html,
-                    time_ago: time_ago(item.time.unwrap_or(0)),
-                    reply_count: item.kids.as_ref().map_or(0, |k| k.len()),
-                },
-            ));
+        if let Ok(Some((ts, comment))) = result {
+            comments.push((ts, comment));
         }
     }
 
@@ -206,6 +195,57 @@ pub async fn fetch_comments_for_article(content_html: &str) -> Option<HnComments
         total,
         comments,
         hn_url,
+    })
+}
+
+use std::pin::Pin;
+use std::future::Future;
+
+fn fetch_comment_tree(
+    id: u64,
+    depth: usize,
+    semaphore: std::sync::Arc<tokio::sync::Semaphore>,
+) -> Pin<Box<dyn Future<Output = Option<(u64, HnComment)>> + Send>> {
+    Box::pin(async move {
+        let item = {
+            let _permit = semaphore.acquire().await.expect("semaphore is open");
+            fetch_item(id).await?
+        };
+        let text_html = sanitize_comment_text(item.text.as_deref().unwrap_or("[deleted]"));
+        let kids = item.kids.unwrap_or_default();
+        let reply_count = kids.len();
+
+        let mut children = Vec::new();
+        if depth < MAX_COMMENT_DEPTH && !kids.is_empty() {
+            let limit = kids.len().min(MAX_CHILDREN_PER_COMMENT);
+            let mut child_tasks = tokio::task::JoinSet::new();
+
+            for &kid in kids.iter().take(limit) {
+                let sem = semaphore.clone();
+                child_tasks.spawn(fetch_comment_tree(kid, depth + 1, sem));
+            }
+
+            while let Some(result) = child_tasks.join_next().await {
+                if let Ok(Some((ts, child))) = result {
+                    children.push((ts, child));
+                }
+            }
+
+            children.sort_by_key(|(ts, _)| *ts);
+        }
+
+        let children = children.into_iter().map(|(_, c)| c).collect();
+
+        Some((
+            item.time.unwrap_or(0),
+            HnComment {
+                author: item.by.unwrap_or_else(|| "unknown".into()),
+                text_html,
+                time_ago: time_ago(item.time.unwrap_or(0)),
+                reply_count,
+                children,
+            },
+        ))
     })
 }
 

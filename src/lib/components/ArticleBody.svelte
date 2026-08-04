@@ -182,14 +182,15 @@
   /* --- HN --- */
 
   .body :global(.hn-story-link) {
-    margin-bottom: 24px;
-    padding: 10px 14px;
-    border: 1px solid var(--accent);
-    display: inline-block;
+    margin-bottom: 16px;
   }
 
   .body :global(.hn-story-link a) {
-    font-weight: 700;
-    font-size: 15px;
+    font-size: var(--fs-meta);
+    color: var(--accent);
+  }
+
+  .body :global(.hn-comments-link) {
+    margin-top: 12px;
   }
 </style>
