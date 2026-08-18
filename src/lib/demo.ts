@@ -74,7 +74,7 @@ const GENERIC_BODY = (title: string) => `
 
 const HN_BODY = `
 <div class="hn-story-link"><a href="https://example.com/show-hn-sync-engine">read full article</a></div>
-<div class="hn-comments-link"><p><a href="https://news.ycombinator.com/item?id=12345">Comments</a></p></div>
+<a class="hn-item-id" href="https://news.ycombinator.com/item?id=12345"></a>
 `;
 
 /** feedId, title, age in seconds, read, starred, saved, author */

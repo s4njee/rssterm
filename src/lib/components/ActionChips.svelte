@@ -38,7 +38,7 @@
   .chips {
     display: flex;
     gap: 8px;
-    margin-bottom: 34px;
+    margin-bottom: 17px;
     font-size: var(--fs-ui);
     flex-wrap: wrap;
   }

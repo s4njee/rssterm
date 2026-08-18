@@ -8,9 +8,10 @@
    */
   import ActionChips from "./ActionChips.svelte";
   import ArticleBody from "./ArticleBody.svelte";
+  import HnCommentView from "./HnCommentView.svelte";
   import { readingTime, relativeTime } from "../time";
   import { fetchHnComments } from "../api";
-  import type { ArticleFull, HnCommentsResponse, HnComment } from "../types";
+  import type { ArticleFull, HnCommentsResponse } from "../types";
 
   interface Props {
     article: ArticleFull | null;
@@ -108,34 +109,6 @@
   });
 </script>
 
-{#snippet renderComment(comment: HnComment)}
-  <div class="hn-comment">
-    <div class="hn-comment-meta">
-      <em class="hn-author">{comment.author}</em>
-      <span>·</span>
-      <span>{comment.timeAgo}</span>
-      {#if comment.replyCount > 0 && comment.children.length === 0}
-        <span>·</span>
-        <span>{comment.replyCount} repl{comment.replyCount === 1 ? "y" : "ies"}</span>
-      {/if}
-    </div>
-    <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-    <div class="hn-comment-body" onclick={(e) => {
-      const anchor = (e.target as HTMLElement).closest("a");
-      if (anchor) { e.preventDefault(); const href = anchor.getAttribute("href"); if (href) onLinkClick(href); }
-    }}>
-      {@html comment.textHtml}
-    </div>
-    {#if comment.children.length > 0}
-      <div class="hn-children">
-        {#each comment.children as child}
-          {@render renderComment(child)}
-        {/each}
-      </div>
-    {/if}
-  </div>
-{/snippet}
-
 <article class="reader scroll" bind:this={pane} data-reader-scroll>
   {#if loading}
     <div class="placeholder">loading…</div>
@@ -177,11 +150,12 @@
           {:else if hnComments && hnComments.comments.length > 0}
             <div class="hn-comments-header">
               <span class="hn-comments-count">{hnComments.total} comments</span>
-              <a class="hn-link" href={hnComments.hnUrl} onclick={(e) => { e.preventDefault(); onLinkClick(hnComments!.hnUrl); }}>view on HN ↗</a>
             </div>
-            {#each hnComments.comments as comment}
-              {@render renderComment(comment)}
-            {/each}
+            <div class="hn-comments-list">
+              {#each hnComments.comments as comment, i (comment.author + comment.timeAgo + i)}
+                <HnCommentView {comment} depth={0} {onLinkClick} />
+              {/each}
+            </div>
           {:else if hnComments && hnComments.total === 0}
             <div class="hn-loading">no comments yet</div>
           {/if}
@@ -250,8 +224,8 @@
   }
 
   .hn-comments-section {
-    margin-top: 38px;
-    padding-top: 24px;
+    margin-top: 19px;
+    padding-top: 12px;
     border-top: 1px solid var(--border);
   }
 
@@ -274,78 +248,9 @@
     color: var(--text-primary);
   }
 
-  .hn-link {
-    font-size: var(--fs-meta);
-    color: var(--accent);
-  }
-
-  .hn-comment {
-    margin-bottom: 18px;
-    padding: 12px 14px;
-    background: var(--bg-panel);
-    border: 1px solid var(--border);
-  }
-
-  .hn-children {
-    margin-top: 14px;
-    margin-left: 16px;
-    padding-left: 14px;
-    border-left: 2px solid var(--border);
-  }
-
-  .hn-children .hn-comment {
-    margin-bottom: 14px;
-    background: transparent;
-    border: none;
-    padding: 8px 0;
-  }
-
-  .hn-children .hn-comment:last-child {
-    margin-bottom: 0;
-  }
-
-  .hn-comment-meta {
-    font-size: var(--fs-meta);
-    color: var(--text-faint);
-    margin-bottom: 8px;
+  .hn-comments-list {
     display: flex;
-    gap: 6px;
-    flex-wrap: wrap;
-  }
-
-  .hn-author {
-    color: var(--text-secondary);
-  }
-
-  .hn-comment-body {
-    font-size: var(--fs-list);
-    line-height: 1.7;
-    color: var(--text-body);
-  }
-
-  .hn-comment-body :global(p) {
-    margin: 0 0 10px;
-  }
-
-  .hn-comment-body :global(p:last-child) {
-    margin-bottom: 0;
-  }
-
-  .hn-comment-body :global(a) {
-    color: var(--accent);
-  }
-
-  .hn-comment-body :global(code) {
-    font-family: var(--font-mono);
-    font-size: 12px;
-  }
-
-  .hn-comment-body :global(pre) {
-    background: var(--bg-panel);
-    border: 1px solid var(--border);
-    padding: 10px 12px;
-    overflow-x: auto;
-    font-size: 12px;
-    margin: 8px 0;
+    flex-direction: column;
+    gap: 0;
   }
 </style>

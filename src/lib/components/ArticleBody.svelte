@@ -182,7 +182,7 @@
   /* --- HN --- */
 
   .body :global(.hn-story-link) {
-    margin-bottom: 16px;
+    margin-bottom: 8px;
   }
 
   .body :global(.hn-story-link a) {
@@ -190,7 +190,14 @@
     color: var(--accent);
   }
 
+  /* Carries the HN item id for on-demand comment fetching; not visible. */
+  .body :global(.hn-item-id) {
+    display: none;
+  }
+
+  /* Old cached HN articles kept the feed's "Comments" link inside this wrapper.
+     New syncs drop it in Rust, but cached rows still have it — hide it. */
   .body :global(.hn-comments-link) {
-    margin-top: 12px;
+    display: none;
   }
 </style>

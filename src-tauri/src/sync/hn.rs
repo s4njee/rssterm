@@ -2,11 +2,13 @@
 //!
 //! The HN RSS feed ships minimal content: the article `url` is the external
 //! story link, and the description body contains only a "Comments" link to the
-//! HN discussion page.
+//! HN discussion page. That link is redundant once the reader fetches the
+//! comment thread itself, so it is dropped here; the HN item id is carried
+//! forward as a hidden anchor the reader reads back to fetch comments.
 //!
-//! At sync time we only add the "Read full article" link (no network calls).
-//! Comments are fetched on demand via [`fetch_comments_for_article`] when the
-//! user opens an article in the reader.
+//! At sync time we only add the "Read full article" link and that hidden item id
+//! marker (no network calls). Comments are fetched on demand via
+//! [`fetch_comments_for_article`] when the user opens an article in the reader.
 
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -66,8 +68,10 @@ fn extract_item_id_from_url(url: &str) -> Option<u64> {
 
 /* ---- Sync-time enrichment (no network calls) ---- */
 
-/// Adds the "Read full article" link to HN articles at sync time.
-/// No API calls — just restructures the existing content.
+/// Adds the "Read full article" link to HN articles at sync time, and carries
+/// the HN item id forward as a hidden anchor so the reader can fetch the
+/// comment thread on demand. The feed's own "Comments" link is dropped — it is
+/// redundant with the on-demand comment fetch. No API calls.
 pub fn enrich_article(article: &mut IncomingArticle) {
     let body = article
         .content_html
@@ -75,11 +79,15 @@ pub fn enrich_article(article: &mut IncomingArticle) {
         .or(article.summary.as_deref())
         .unwrap_or("");
 
-    if extract_hn_item_id(body).is_none() {
-        return;
-    }
+    // The body's only link points at the HN discussion page; its id is what the
+    // reader needs later to fetch comments, so pull it out before discarding the
+    // body.
+    let item_id = match extract_hn_item_id(body) {
+        Some(id) => id,
+        None => return,
+    };
 
-    let mut html = String::with_capacity(body.len() + 256);
+    let mut html = String::with_capacity(256);
 
     if let Some(url) = article.url.as_deref() {
         if !url.contains(HN_HOST) {
@@ -91,9 +99,12 @@ pub fn enrich_article(article: &mut IncomingArticle) {
         }
     }
 
-    html.push_str("<div class=\"hn-comments-link\">");
-    html.push_str(body);
-    html.push_str("</div>");
+    // Hidden from view but kept in the markup: the reader detects HN articles
+    // and fetches their comments by reading this href back, so it must stay.
+    html.push_str("<a class=\"hn-item-id\" href=\"https://news.ycombinator.com/item?id=");
+    html.push_str(&item_id.to_string());
+    html.push_str("\"></a>");
+
     article.content_html = Some(html);
 }
 
