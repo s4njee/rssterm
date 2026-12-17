@@ -8,11 +8,16 @@
 <style>
 /* Tokens: blackbird::theme::mkit_dark() — xxplorer's "Dark" scheme (crates/gui/blackbird/src/theme.rs) — with the Red accent. */
 :root {
-  --bg-canvas:#080808; --bg-app:#161616; --bg-row-alt:#1b1b1b; --bg-panel:#161616; --bg-chrome:#080808;
-  --bg-elevated:#242424; --bg-control:#242424; --bg-control-active:#2e2e2e; --bg-control-selected:#3a3a3a;
-  --bg-track:#2e2e2e; --bg-sidebar:#080808;
-  --border-strong:#454545; --border-default:#2d2d2d; --border-control:#2d2d2d; --border-subtle:#292929;
-  --border-row:#242424; --border-window:#2d2d2d;
+  /* Backgrounds and borders: xxplorer's Settings › Appearance › Background = Red (appearance.tint,
+     xx-ui/src/theme.rs tint_backgrounds): backgrounds at 45 % of the theme's brightness, borders at
+     100 %, both leaned toward hue 0° by at most 2 levels of 255. Untinted: canvas/sidebar #080808,
+     panel #161616, controls #242424, active #2e2e2e, borders #2d2d2d. bg-control-selected and
+     border-strong are not tinted. */
+  --bg-canvas:#040303; --bg-app:#0c0909; --bg-row-alt:#0e0b0b; --bg-panel:#0c0909; --bg-chrome:#040303;
+  --bg-elevated:#120f0f; --bg-control:#120f0f; --bg-control-active:#171414; --bg-control-selected:#3a3a3a;
+  --bg-track:#171414; --bg-sidebar:#040303;
+  --border-strong:#454545; --border-default:#2f2c2c; --border-control:#2f2c2c; --border-subtle:#2b2828;
+  --border-row:#262323; --border-window:#2f2c2c;
   --text-primary:#fafafa; --text-body:#f2f2f2; --text-secondary:#dbdbdb; --text-muted:#aeaeae;
   --text-faint:#808080; --text-ghost:#5c5c5c;
   /* Accent: xxplorer's "Red" preset (settings_pane.rs PRESETS) through Palette::with_accent: accent = text = focus,
@@ -204,7 +209,7 @@ h1{font-size:26px;line-height:1.25;font-weight:600;color:var(--text-primary);mar
 <body>
 <div class="board">
   <div class="boardbar" id="states">
-    <b>rssterm · Dark + Red (xxplorer)</b>
+    <b>rssterm · Dark, Red accent + Red background (xxplorer)</b>
     <button data-s="main" class="on">Reader</button>
     <button data-s="hn">HN comments</button>
     <button data-s="search">Search (INSERT)</button>
@@ -304,6 +309,7 @@ h1{font-size:26px;line-height:1.25;font-weight:600;color:var(--text-primary);mar
       <div class="mh">Appearance<span class="sp"></span><button class="ib"><svg class="i"><use href="#i-x"/></svg></button></div>
       <div class="set-body">
         <div class="formrow"><label>Theme</label><div><div class="select">Dark<svg class="i" style="width:14px"><use href="#i-down"/></svg></div><div class="help">System follows your desktop's light or dark setting.</div></div></div>
+        <div class="formrow"><label>Background</label><div><div class="select">Red<svg class="i" style="width:14px"><use href="#i-down"/></svg></div><div class="help">Darker backgrounds with a hint of colour, in the dark themes.</div></div></div>
         <div class="formrow"><label>Accent colour</label><div><div class="select">Custom<svg class="i" style="width:14px"><use href="#i-down"/></svg></div>
           <div style="display:flex;gap:8px;margin-top:10px;align-items:center">
             <i style="width:16px;height:16px;border-radius:50%;background:#3478f6"></i><i style="width:16px;height:16px;border-radius:50%;background:#9b59d0"></i><i style="width:16px;height:16px;border-radius:50%;background:#e0569e"></i><i style="width:16px;height:16px;border-radius:50%;background:#e5484d;box-shadow:0 0 0 2px var(--bg-panel),0 0 0 3px #e5484d"></i><i style="width:16px;height:16px;border-radius:50%;background:#f08c2c"></i><i style="width:16px;height:16px;border-radius:50%;background:#e7b416"></i><i style="width:16px;height:16px;border-radius:50%;background:#3fa94f"></i><i style="width:16px;height:16px;border-radius:50%;background:#8e8e93"></i>

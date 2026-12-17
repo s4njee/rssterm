@@ -17,8 +17,9 @@ built on the same `blackbird` GUI kit and **mkit** components.
   `error.rs`) moves almost unchanged into a headless crate. SQLite schema, sync engine, retention,
   OPML, HN comments and their 860 lines of repo tests all carry over. Tauri is only touched in five
   places today (`lib.rs`, `commands.rs`, `menu.rs`, one `From<tauri::Error>`, the sync emitter).
-- **What it looks like:** xxplorer's Dark theme — a flush near-black sidebar (`#080808`) with the
-  window buttons on top, and one rounded `#161616` content panel holding the toolbar (breadcrumb +
+- **What it looks like:** xxplorer's Dark theme with its Red background tint — a flush, all but
+  black sidebar (`#040303`) with the window buttons on top, and one rounded `#0c0909` content panel
+  holding the toolbar (breadcrumb +
   search), a single-line virtualized article table, the reader and xxplorer's status bar. Inter for
   UI and prose, OpenMono for data. The accent is xxplorer's **Red** preset (`#e5484d`): it marks
   unread, focus and primary actions, and tints the selected row. rssterm keeps its identity
@@ -78,7 +79,7 @@ built on the same `blackbird` GUI kit and **mkit** components.
 ```
 xcalibur/
   Cargo.toml              add "rssterm/crates/*" to members; reuse gpui/mkit/blackbird pins
-  crates/gui/blackbird/   used as is (no changes needed for the Dark theme)
+  crates/gui/blackbird/   + tint_backgrounds, moved up from xxplorer's xx-ui (§6.1)
   rssterm/
     plan.md  plan-gpui.md  README.md  AGENTS.md  justfile
     design/               rssterm-dark.html (this mockup), Dark tokens inlined as CSS variables
@@ -216,6 +217,16 @@ screenshots: xxplorer's `design/mac/dark-*.webp`.
   `on_accent` to black (`text_on` picks it: 5.4:1 against white's 3.9:1). It is the default for
   rssterm's Settings → Accent colour; the other presets and a custom colour stay available, as in
   xxplorer. High contrast keeps its own accent.
+- Background **Red**: xxplorer's Settings › Appearance › Background (`appearance.tint`, added
+  in xcalibur `2a7f19a0`). It is applied to the tokens before mkit's theme is built, so every
+  surface agrees. Backgrounds go to 45 % of the theme's brightness and borders keep theirs. Both
+  lean toward hue 0° by a quarter of the grey at most, and never more than 2 levels of 255:
+  canvas/sidebar `#040303`, panel/app `#0c0909`, alt row `#0e0b0b`, controls/raised `#120f0f`,
+  active/track `#171414`; borders `#2f2c2c`, subtle `#2b2828`, row `#262323`. Not tinted:
+  `bg_control_selected`, `border_strong`, text and the accent. The light and high-contrast themes
+  ignore it. xxplorer's `tint_backgrounds` lives in `xx-ui/src/theme.rs`, not in `blackbird`:
+  G0 moves it into `blackbird::theme` (with its test) so rssterm and xxplorer share one copy. The
+  other tints (Theme's own, Neutral, Blue, Violet, Green, Teal, Brown) stay selectable.
 - Fonts: Xcalibur Inter (UI, prose) and Xcalibur OpenMono (data), both from `blackbird::fonts`.
 - Not dense: 28 px rows, no stripes, `radius_panel` 10, `radius_control` 6, 48 px toolbar.
 - Other schemes stay selectable in Settings → Appearance exactly as in xxplorer (System, Metal
@@ -228,7 +239,7 @@ screenshots: xxplorer's `design/mac/dark-*.webp`.
 
 | Region | Spec |
 |---|---|
-| Sidebar | 232 px, full height, flush on `bg_sidebar` (`#080808`), no panel of its own. Top 48 px: window buttons (traffic lights on macOS, csd controls on Linux) + icon buttons (toggle sidebar, add feed). Section headings in sentence case, 13/600 `text_primary` (`Views`, `Folders`, `Sync`, `Subscriptions`). Rows 26 px, 13/400 `text_secondary` with an 16 px line icon; hover `bg_control`, current `bg_control_active`. Folders disclose; feeds indent 14 px. Unread counts OpenMono 11.5 `text_faint`, right-aligned. **Sync** shows "Synced 2m ago" with a thin `bg_track` bar like xxplorer's disk bar under *Root*. |
+| Sidebar | 232 px, full height, flush on `bg_sidebar` (`#040303` with the Red tint), no panel of its own. Top 48 px: window buttons (traffic lights on macOS, csd controls on Linux) + icon buttons (toggle sidebar, add feed). Section headings in sentence case, 13/600 `text_primary` (`Views`, `Folders`, `Sync`, `Subscriptions`). Rows 26 px, 13/400 `text_secondary` with an 16 px line icon; hover `bg_control`, current `bg_control_active`. Folders disclose; feeds indent 14 px. Unread counts OpenMono 11.5 `text_faint`, right-aligned. **Sync** shows "Synced 2m ago" with a thin `bg_track` bar like xxplorer's disk bar under *Root*. |
 | Content panel | Fills the rest with a 6 px margin top/right/bottom, `bg_panel`, 1 px `border_window`, `radius_panel` 10. Holds toolbar, panes and status bar. |
 | Toolbar | 48 px, bottom `border_subtle`. Left: ↑ (up to folder), ‹ › history, breadcrumb with icons (`⌂ All feeds / ▢ dev / Hacker News`, last segment 600 `text_primary`). Right: segmented control (3 panes / list + reader / reader only) on `bg_control`, search field 190 px ("Search Hacker News", `/` hint), Refresh text button with icon, `…`. |
 | Article table | 540 px default, resizable 360–760 with a 1 px `border_subtle` divider. Header 28 px: `Title ▾`, `Feed`, `Age` in 12/600 `text_secondary`, sentence case. Rows 28 px, inset 6 px with `radius_chip` on the selected row. Unread: dot + 13/500 `text_primary`. Read: 13/400 `text_faint`. Feed column `text_muted`, age column OpenMono `text_faint` right-aligned. Scrollbar thin `border_strong` thumb. |
@@ -272,7 +283,7 @@ Each ends with `cargo fmt --check`, `cargo clippy --all-targets -D warnings`, `c
 
 | | Scope | Exit criteria |
 |---|---|---|
-| **G0 — spikes (3–4 days)** | 5.1 HTML→Doc on 50 real articles; 5.2 remote images; 5.3 selection; blackbird building on macOS and freya | `spikes/*/RESULTS.md` with a go/no-go each; screenshots of a rendered article |
+| **G0 — spikes (3–4 days)** | 5.1 HTML→Doc on 50 real articles; 5.2 remote images; 5.3 selection; blackbird building on macOS and freya; move xxplorer's `tint_backgrounds` into `blackbird::theme` | `spikes/*/RESULTS.md` with a go/no-go each; screenshots of a rendered article |
 | **G1 — headless core (2 days)** | Move `src-tauri/src/{db,sync,opml,settings,models,error}` to `rss-core`; replace `AppHandle` emitter with `SyncEvent` channel; edition 2024. **Tauri app keeps working on top of rss-core** during the move. | All existing repo tests pass in rss-core; Tauri app unchanged for users |
 | **G2 — shell (1 week)** | Window + csd, sidebar, toolbar, article table, status bar, `AppModel`, filters, unread counts, j/k/gg/G, live sync updates | Browse a real DB at 144 Hz with 10k articles; counts match Tauri build |
 | **G3 — reader (1 week)** | rss-html renderer, images, actions, open in browser, space paging, HN comment tree + collapse | Side-by-side with Tauri on the 50-article corpus; no blank articles |
@@ -316,7 +327,8 @@ Total: roughly 5–6 weeks of evenings-and-weekends pace; G0 decides whether 5.1
    titles in Inter to match xxplorer. Alternative: all-mono reader (`font_mono` everywhere), closer
    to today's look.
 
-Decided: the accent is xxplorer's Red preset with a red-tinted selected row (§6.1), 17 Dec 2026.
+Decided 17 Dec 2026: the accent is xxplorer's Red preset with a red-tinted selected row, and the
+background is xxplorer's Red tint (§6.1).
 
 ## 12. Later (not in this plan)
 
