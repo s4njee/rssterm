@@ -1,0 +1,525 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>rssterm · GPUI redesign · xxplorer Dark theme, Red accent</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* Tokens: blackbird::theme::mkit_dark() — xxplorer's "Dark" scheme (crates/gui/blackbird/src/theme.rs) — with the Red accent. */
+:root {
+  --bg-canvas:#080808; --bg-app:#161616; --bg-row-alt:#1b1b1b; --bg-panel:#161616; --bg-chrome:#080808;
+  --bg-elevated:#242424; --bg-control:#242424; --bg-control-active:#2e2e2e; --bg-control-selected:#3a3a3a;
+  --bg-track:#2e2e2e; --bg-sidebar:#080808;
+  --border-strong:#454545; --border-default:#2d2d2d; --border-control:#2d2d2d; --border-subtle:#292929;
+  --border-row:#242424; --border-window:#2d2d2d;
+  --text-primary:#fafafa; --text-body:#f2f2f2; --text-secondary:#dbdbdb; --text-muted:#aeaeae;
+  --text-faint:#808080; --text-ghost:#5c5c5c;
+  /* Accent: xxplorer's "Red" preset (settings_pane.rs PRESETS) through Palette::with_accent: accent = text = focus,
+     tint at 10 %, text on it from blackbird::theme::text_on (black, 5.4:1). */
+  --accent:#e5484d; --accent-tint:rgba(229,72,77,.10); --accent-text:#e5484d; --on-accent:#000; --focus:#e5484d;
+  --accent-ring:rgba(229,72,77,.30); --accent-line:rgba(229,72,77,.40);
+  --rate-up:#65d9eb; --rate-up-tint:rgba(101,217,235,.12); --rate-up-text:#a3e4ef;
+  --progress-active:#7698fd; --status-error:#f17471; --status-warn:#f2cf76; --warn-tint:rgba(242,207,118,.12);
+  --radius-chip:4px; --radius-control:6px; --radius-card:6px; --radius-panel:10px;
+  --h-toolbar:48px; --h-row:28px; --h-header:28px;
+  --shadow-window:0 8px 16px rgba(0,0,0,.3); --shadow-modal:0 16px 32px rgba(0,0,0,.3);
+  --font:"Xcalibur Inter","Inter",system-ui,sans-serif;
+  --mono:"Xcalibur OpenMono","OpenMono",ui-monospace,"SF Mono",Menlo,monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:#2a2a2a;font-family:var(--font);color:var(--text-secondary);-webkit-font-smoothing:antialiased;overflow:hidden}
+::selection{background:var(--accent);color:var(--on-accent)}
+button{font:inherit;color:inherit}
+svg.i{width:16px;height:16px;flex:none;stroke:currentColor;fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+
+/* page chrome (not part of the design) */
+.board{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center}
+.boardbar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:10px 16px;white-space:nowrap;font-size:12px;color:#bbb;width:100%;justify-content:center;flex:none}
+.boardbar b{color:#eee;font-weight:600;margin-right:10px}
+.boardbar button{background:#3a3a3a;border:1px solid #4a4a4a;border-radius:6px;padding:4px 10px;cursor:pointer;color:#ddd}
+.boardbar button.on{background:#eee;color:#111;border-color:#eee}
+.stage{flex:1;width:100%;position:relative}
+.scaler{position:absolute;left:50%;top:0;transform-origin:top center}
+
+/* window */
+.win{width:1420px;height:900px;background:var(--bg-canvas);border:1px solid var(--border-window);border-radius:12px;box-shadow:0 30px 80px rgba(0,0,0,.55);display:flex;overflow:hidden;position:relative;font-size:13px}
+.win.narrow{width:820px}
+
+/* sidebar: flush on the canvas, like xxplorer Dark */
+.side{width:232px;flex:none;display:flex;flex-direction:column;padding:0 8px}
+.side-top{height:var(--h-toolbar);display:flex;align-items:center;gap:8px;padding:0 4px 0 8px;flex:none}
+.lights{display:flex;gap:8px;margin-right:auto}
+.lights i{width:12px;height:12px;border-radius:50%;display:block}
+.ib{width:28px;height:28px;border-radius:var(--radius-control);display:grid;place-items:center;color:var(--text-muted);cursor:default;border:0;background:none}
+.ib:hover{background:var(--bg-control);color:var(--text-primary)}
+.side-scroll{overflow:auto;flex:1;padding-bottom:12px}
+.sec{font-size:13px;font-weight:600;color:var(--text-primary);padding:14px 8px 6px}
+.row{height:26px;display:flex;align-items:center;gap:8px;padding:0 8px;border-radius:var(--radius-control);color:var(--text-secondary);cursor:default;white-space:nowrap}
+.row:hover{background:var(--bg-control)}
+.row.cur{background:var(--bg-control-active);color:var(--text-primary)}
+.row .lbl{flex:1;overflow:hidden;text-overflow:ellipsis}
+.row .n{font-family:var(--mono);font-size:11.5px;color:var(--text-faint)}
+.row .n.hot{color:var(--accent-text)}
+.row .chev{width:12px;height:12px;color:var(--text-faint);transition:none}
+.row.feed{padding-left:30px}
+.badge{width:16px;height:16px;border-radius:4px;display:grid;place-items:center;font-size:9.5px;font-weight:600;color:#111;flex:none}
+.err{width:6px;height:6px;border-radius:50%;background:var(--status-error)}
+.sync{padding:2px 8px 0 32px}
+.bar{height:3px;background:var(--bg-track);border-radius:9px;margin-top:6px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--text-muted);border-radius:9px}
+.sync .t{font-size:11.5px;color:var(--text-faint);margin-top:5px;font-family:var(--mono)}
+
+/* content panel */
+.panel{flex:1;min-width:0;margin:6px 6px 6px 0;background:var(--bg-panel);border:1px solid var(--border-window);border-radius:var(--radius-panel);display:flex;flex-direction:column;overflow:hidden;box-shadow:var(--shadow-window)}
+.tb{height:var(--h-toolbar);flex:none;display:flex;align-items:center;gap:4px;padding:0 10px;border-bottom:1px solid var(--border-subtle)}
+.ib.dim{color:var(--text-ghost)}
+.crumbs{display:flex;align-items:center;gap:6px;margin-left:10px;color:var(--text-muted);font-size:13px;white-space:nowrap}
+.crumbs .sep{color:var(--text-ghost)}
+.crumbs .last{color:var(--text-primary);font-weight:600}
+.crumbs span{display:flex;align-items:center;gap:6px}
+.sp{flex:1}
+.seg{display:flex;background:var(--bg-control);border-radius:var(--radius-control);padding:2px;gap:2px;margin-right:6px}
+.seg .ib{width:28px;height:24px;border-radius:4px}
+.seg .ib.on{background:var(--bg-control-selected);color:var(--text-primary)}
+.search{width:200px;height:28px;border:1px solid var(--border-control);background:var(--bg-canvas);border-radius:var(--radius-control);display:flex;align-items:center;gap:8px;padding:0 8px;color:var(--text-faint);font-size:12.5px}
+.search .q{flex:1;color:var(--text-faint)}
+.search.active{border-color:var(--focus);box-shadow:0 0 0 3px var(--accent-ring)}
+.search.active .q{color:var(--text-primary)}
+.caret{display:inline-block;width:1px;height:14px;background:var(--text-primary);vertical-align:-2px;margin-left:1px}
+kbd{font-family:var(--mono);font-size:10.5px;color:var(--text-muted);background:var(--bg-control);border:1px solid var(--border-default);border-bottom-width:2px;border-radius:4px;padding:0 4px;line-height:15px;display:inline-block;min-width:16px;text-align:center}
+.tbtn{height:28px;display:flex;align-items:center;gap:6px;padding:0 10px;border-radius:var(--radius-control);color:var(--text-secondary);font-weight:500;border:0;background:none;margin-left:6px}
+.tbtn:hover{background:var(--bg-control)}
+
+.panes{flex:1;display:flex;min-height:0}
+.list{width:540px;flex:none;display:flex;flex-direction:column;border-right:1px solid var(--border-subtle);min-width:0}
+.win.narrow .list{width:100%;border-right:0}
+.win.narrow .reader,.win.narrow .side{display:none}
+.win.narrow .panel{margin-left:6px}
+.th{height:var(--h-header);flex:none;display:grid;grid-template-columns:1fr 120px 54px;align-items:center;padding:0 14px 0 32px;font-size:12px;font-weight:600;color:var(--text-secondary);border-bottom:1px solid var(--border-subtle)}
+.th span:last-child{text-align:right}
+.rows{flex:1;overflow:auto;padding:4px 6px}
+.ar{height:var(--h-row);display:grid;grid-template-columns:20px 1fr 120px 54px;align-items:center;padding:0 8px 0 6px;border-radius:var(--radius-chip);cursor:default;white-space:nowrap}
+.ar:hover{background:var(--bg-row-alt)}
+.ar.sel{background:var(--accent-tint);box-shadow:inset 2px 0 0 var(--accent)}
+.rows.focused .ar.sel{background:rgba(229,72,77,.14)}
+.ar .d{width:7px;height:7px;border-radius:50%;background:var(--accent);margin-left:6px}
+.ar.read .d{background:transparent}
+.ar .t{overflow:hidden;text-overflow:ellipsis;color:var(--text-primary);font-weight:500;display:flex;gap:6px;align-items:center}
+.ar .t em{font-style:normal;overflow:hidden;text-overflow:ellipsis}
+.ar.read .t{color:var(--text-faint);font-weight:400}
+.ar .f{color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;padding-left:12px}
+.ar .a{font-family:var(--mono);font-size:11.5px;color:var(--text-faint);text-align:right}
+.ar .mk{font-size:11px;flex:none}
+.mk.star{color:var(--status-warn)} .mk.save{color:var(--rate-up)}
+mark{background:rgba(229,72,77,.28);color:inherit;border-radius:2px}
+
+.reader{flex:1;overflow:auto;min-width:0}
+.doc{max-width:700px;padding:36px 48px 80px;margin:0 auto}
+.path{font-family:var(--mono);font-size:11.5px;color:var(--text-faint)}
+h1{font-size:26px;line-height:1.25;font-weight:600;color:var(--text-primary);margin:12px 0 10px;letter-spacing:-.01em}
+.meta{font-family:var(--mono);font-size:12px;color:var(--text-muted)}
+.acts{display:flex;gap:8px;margin:20px 0 28px;flex-wrap:wrap}
+.btn{height:28px;display:flex;align-items:center;gap:7px;padding:0 10px;background:var(--bg-control);border:1px solid var(--border-control);border-radius:var(--radius-control);color:var(--text-secondary);font-size:12.5px;font-weight:500;cursor:default}
+.btn:hover{background:var(--bg-control-active)}
+.btn kbd{margin-left:2px}
+.btn.on{color:var(--status-warn);background:var(--warn-tint);border-color:rgba(242,207,118,.25)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.btn.primary kbd{background:rgba(0,0,0,.15);border-color:rgba(0,0,0,.25);color:#000}
+.body{font-size:15px;line-height:1.7;color:var(--text-body)}
+.body p{margin:0 0 18px;color:#d4d4d4}
+.body h2{font-size:17px;font-weight:600;color:var(--text-primary);margin:30px 0 10px}
+.body blockquote{margin:22px 0;padding:2px 0 2px 18px;border-left:2px solid var(--accent);color:var(--text-secondary);font-size:16px}
+.body code{font-family:var(--mono);font-size:13px;background:var(--bg-control);border-radius:4px;padding:1px 5px}
+.body a{color:var(--accent-text);text-decoration:none;border-bottom:1px solid var(--accent-line)}
+.linkcard{display:flex;align-items:center;gap:12px;border:1px solid var(--border-default);border-radius:var(--radius-card);padding:12px 14px;background:var(--bg-row-alt);margin-bottom:8px}
+.linkcard .u{font-family:var(--mono);font-size:12px;color:var(--text-faint)}
+.linkcard .h{color:var(--text-primary);font-weight:500}
+.hr{height:1px;background:var(--border-subtle);margin:30px 0 22px}
+.chead{display:flex;align-items:baseline;gap:12px;margin-bottom:16px}
+.chead b{font-size:15px;color:var(--text-primary);font-weight:600}
+.chead a{font-size:12.5px;color:var(--accent-text);text-decoration:none}
+.chead .sp2{flex:1}
+.chead .hint{font-size:12px;color:var(--text-faint)}
+.cm{position:relative;margin-top:14px}
+.cm .who{font-family:var(--mono);font-size:12px;color:var(--text-secondary)}
+.cm .who span{color:var(--text-faint)}
+.cm .tx{font-size:14px;line-height:1.6;color:#d4d4d4;margin-top:4px}
+.cm .tx p{margin:0 0 8px}
+.kids{position:relative;margin-left:4px;padding-left:16px}
+.kids>.rail{position:absolute;left:0;top:4px;bottom:0;width:10px;cursor:pointer}
+.kids>.rail::before{content:"";position:absolute;left:0;top:0;bottom:0;width:2px;background:var(--border-default);border-radius:2px}
+.kids>.rail:hover::before{background:var(--accent)}
+.kids.closed>.cm{display:none}
+.more{display:none;font-family:var(--mono);font-size:11.5px;color:var(--text-muted);background:var(--bg-control);border:1px solid var(--border-default);border-radius:var(--radius-chip);padding:1px 6px;margin-top:8px;cursor:pointer}
+.kids.closed>.more{display:inline-block}
+
+.sb{height:28px;flex:none;border-top:1px solid var(--border-subtle);display:flex;align-items:center;gap:10px;padding:0 10px;font-size:12px;color:var(--text-muted);white-space:nowrap}
+.mode{font-family:var(--mono);font-size:11px;font-weight:600;padding:1px 7px;border-radius:var(--radius-chip);background:var(--accent-tint);color:var(--accent-text);letter-spacing:.04em}
+.mode.ins{background:var(--rate-up-tint);color:var(--rate-up-text)}
+.sb .pth{color:var(--text-faint)} .sb .pth b{color:var(--text-secondary);font-weight:500}
+.sb .hints{display:flex;gap:12px;color:var(--text-faint)}
+.sb .hints span{display:flex;gap:4px;align-items:center}
+
+/* overlays */
+.dim{position:absolute;inset:0;background:rgba(0,0,0,.55);display:none;align-items:center;justify-content:center;z-index:5}
+.dim.show{display:flex}
+.modal{background:var(--bg-panel);border:1px solid var(--border-strong);border-radius:var(--radius-panel);box-shadow:var(--shadow-modal),0 24px 60px rgba(0,0,0,.5);color:var(--text-secondary)}
+.mh{height:44px;display:flex;align-items:center;padding:0 14px 0 18px;border-bottom:1px solid var(--border-subtle);font-weight:600;color:var(--text-primary)}
+.mh .sp{flex:1}
+.field{height:32px;border:1px solid var(--border-control);background:var(--bg-canvas);border-radius:var(--radius-control);display:flex;align-items:center;padding:0 10px;gap:8px;color:var(--text-primary)}
+.field.focus{border-color:var(--focus);box-shadow:0 0 0 3px var(--accent-ring)}
+.select{height:32px;border:1px solid var(--border-control);background:var(--bg-control);border-radius:var(--radius-control);display:flex;align-items:center;padding:0 10px;color:var(--text-primary);justify-content:space-between}
+.help{font-size:12px;color:var(--text-faint);margin-top:6px}
+.formrow{display:grid;grid-template-columns:130px 1fr;gap:14px;align-items:start;padding:12px 0}
+.formrow>label{color:var(--text-primary);font-weight:500;padding-top:7px}
+.found{border:1px solid var(--border-default);border-radius:var(--radius-card);background:var(--bg-row-alt);padding:12px 14px;display:flex;gap:12px;align-items:center}
+.found .ok{color:#6bd586}
+.mf{display:flex;justify-content:flex-end;gap:8px;padding:14px 18px;border-top:1px solid var(--border-subtle)}
+.inline{display:flex;gap:10px;align-items:flex-start;background:var(--warn-tint);border:1px solid rgba(242,207,118,.25);border-radius:var(--radius-card);padding:10px 12px;color:#ecd9a4;font-size:12.5px;margin-top:10px}
+.set{width:700px;height:540px;display:flex;overflow:hidden}
+.set-side{width:180px;background:var(--bg-canvas);padding:10px 8px;border-right:1px solid var(--border-subtle)}
+.set-side .t{font-weight:600;color:var(--text-primary);padding:6px 8px 10px}
+.set-main{flex:1;display:flex;flex-direction:column}
+.set-body{padding:6px 20px;overflow:auto;flex:1}
+.toggle{width:30px;height:18px;border-radius:9px;background:var(--accent);position:relative;flex:none}
+.toggle::after{content:"";position:absolute;right:2px;top:2px;width:14px;height:14px;border-radius:50%;background:#fff}
+.keys{display:grid;grid-template-columns:1fr 1fr;gap:2px 28px;padding:14px 20px 18px}
+.keys div{display:flex;justify-content:space-between;align-items:center;height:26px;border-bottom:1px solid var(--border-row);font-size:12.5px}
+.keys div span:last-child{display:flex;gap:3px}
+.keys h4{grid-column:1/-1;margin:12px 0 4px;font-size:12px;color:var(--text-faint);font-weight:600}
+.menu{position:absolute;background:var(--bg-elevated);border:1px solid var(--border-strong);border-radius:8px;box-shadow:var(--shadow-modal);padding:4px;width:220px;display:none;z-index:6;font-size:13px}
+.menu.show{display:block}
+.mi{height:28px;display:flex;align-items:center;gap:8px;padding:0 8px;border-radius:4px;color:var(--text-secondary)}
+.mi:hover,.mi.hl{background:var(--bg-control-selected);color:var(--text-primary)}
+.mi .sp{flex:1}
+.mi.danger{color:var(--status-error)}
+.msep{height:1px;background:var(--border-subtle);margin:4px 2px}
+.toast{position:absolute;right:18px;bottom:44px;background:var(--bg-elevated);border:1px solid var(--border-strong);border-radius:8px;box-shadow:var(--shadow-modal);padding:10px 12px;display:none;gap:12px;align-items:center;font-size:12.5px;z-index:4;color:var(--text-secondary)}
+.toast.show{display:flex}
+.toast a{color:var(--accent-text);font-weight:500}
+</style>
+</head>
+<body>
+<div class="board">
+  <div class="boardbar" id="states">
+    <b>rssterm · Dark + Red (xxplorer)</b>
+    <button data-s="main" class="on">Reader</button>
+    <button data-s="hn">HN comments</button>
+    <button data-s="search">Search (INSERT)</button>
+    <button data-s="menu">Feed menu</button>
+    <button data-s="add">Add feed</button>
+    <button data-s="settings">Settings</button>
+    <button data-s="help">Keys (?)</button>
+    <button data-s="narrow">Narrow</button>
+    <span style="margin-left:10px;color:#888">j / k / o / s work in the window</span>
+  </div>
+  <div class="stage"><div class="scaler" id="scaler">
+
+<div class="win" id="win">
+  <!-- Sidebar -->
+  <aside class="side">
+    <div class="side-top">
+      <div class="lights"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i></div>
+      <button class="ib" title="Add feed  a"><svg class="i"><use href="#i-plus"/></svg></button>
+      <button class="ib" title="Hide sidebar"><svg class="i"><use href="#i-sidebar"/></svg></button>
+    </div>
+    <div class="side-scroll" id="side"></div>
+  </aside>
+
+  <!-- Content panel -->
+  <section class="panel">
+    <div class="tb">
+      <button class="ib" title="Up"><svg class="i"><use href="#i-up"/></svg></button>
+      <button class="ib" title="Back  ⌘["><svg class="i"><use href="#i-left"/></svg></button>
+      <button class="ib dim"><svg class="i"><use href="#i-right"/></svg></button>
+      <div class="crumbs" id="crumbs"></div>
+      <div class="sp"></div>
+      <div class="seg">
+        <button class="ib on" title="Three panes"><svg class="i"><use href="#i-cols3"/></svg></button>
+        <button class="ib" title="List and reader"><svg class="i"><use href="#i-cols2"/></svg></button>
+        <button class="ib" title="Reader only"><svg class="i"><use href="#i-doc"/></svg></button>
+      </div>
+      <div class="search" id="search"><svg class="i" style="width:14px;height:14px"><use href="#i-search"/></svg><span class="q" id="q">Search all feeds</span><kbd>/</kbd></div>
+      <button class="tbtn" title="Refresh all  r"><svg class="i"><use href="#i-refresh"/></svg>Refresh</button>
+      <button class="ib" title="More"><svg class="i"><use href="#i-more"/></svg></button>
+    </div>
+
+    <div class="panes">
+      <div class="list">
+        <div class="th"><span>Title ▾</span><span style="padding-left:12px">Feed</span><span>Age</span></div>
+        <div class="rows focused" id="rows"></div>
+      </div>
+      <div class="reader" id="reader"><div class="doc" id="doc"></div></div>
+    </div>
+
+    <div class="sb">
+      <span class="mode" id="mode">NORMAL</span>
+      <span class="pth" id="sbpath"></span>
+      <span class="sp"></span>
+      <span id="sbcount"></span>
+      <span class="hints">
+        <span><kbd>j</kbd><kbd>k</kbd> move</span><span><kbd>o</kbd> open</span><span><kbd>s</kbd> star</span><span><kbd>m</kbd> read</span><span><kbd>?</kbd> help</span>
+      </span>
+    </div>
+  </section>
+
+  <!-- Context menu on a feed -->
+  <div class="menu" id="menu" style="left:150px;top:262px">
+    <div class="mi hl"><svg class="i"><use href="#i-check"/></svg>Mark feed read<span class="sp"></span><kbd>M</kbd></div>
+    <div class="mi"><svg class="i"><use href="#i-refresh"/></svg>Refresh feed</div>
+    <div class="msep"></div>
+    <div class="mi"><svg class="i"><use href="#i-edit"/></svg>Rename…<span class="sp"></span><kbd>F2</kbd></div>
+    <div class="mi"><svg class="i"><use href="#i-folder"/></svg>Move to<span class="sp"></span>›</div>
+    <div class="mi"><svg class="i"><use href="#i-ext"/></svg>Open site</div>
+    <div class="msep"></div>
+    <div class="mi danger"><svg class="i"><use href="#i-trash"/></svg>Unsubscribe…</div>
+  </div>
+
+  <div class="toast" id="toast"><svg class="i" style="color:var(--status-error)"><use href="#i-alert"/></svg>stratechery: 503 from the server · retrying in 30 min<a>Details</a></div>
+
+  <!-- Add feed -->
+  <div class="dim" id="dlg-add"><div class="modal" style="width:540px">
+    <div class="mh">Add feed<span class="sp"></span><button class="ib"><svg class="i"><use href="#i-x"/></svg></button></div>
+    <div style="padding:8px 20px 6px">
+      <div class="formrow"><label>Address</label><div><div class="field focus">lobste.rs<span class="caret"></span></div><div class="help">A site or a feed URL. rssterm finds the feed for you.</div></div></div>
+      <div class="formrow"><label>Folder</label><div><div class="select">dev<svg class="i" style="width:14px"><use href="#i-down"/></svg></div></div></div>
+      <div class="formrow"><label>Found</label><div class="found"><svg class="i ok"><use href="#i-rss"/></svg><div style="flex:1"><div style="color:var(--text-primary);font-weight:500">Lobsters</div><div class="u" style="font-family:var(--mono);font-size:11.5px;color:var(--text-faint)">https://lobste.rs/rss · 25 items</div></div><svg class="i ok"><use href="#i-check"/></svg></div></div>
+    </div>
+    <div class="mf"><div class="btn">Cancel <kbd>esc</kbd></div><div class="btn primary">Subscribe <kbd>↵</kbd></div></div>
+  </div></div>
+
+  <!-- Settings -->
+  <div class="dim" id="dlg-settings"><div class="modal set">
+    <div class="set-side">
+      <div class="t">Settings</div>
+      <div class="row cur"><svg class="i"><use href="#i-palette"/></svg>Appearance</div>
+      <div class="row"><svg class="i"><use href="#i-refresh"/></svg>Sync</div>
+      <div class="row"><svg class="i"><use href="#i-db"/></svg>Storage</div>
+      <div class="row"><svg class="i"><use href="#i-upload"/></svg>Import &amp; export</div>
+      <div class="row"><svg class="i"><use href="#i-key"/></svg>Keyboard</div>
+    </div>
+    <div class="set-main">
+      <div class="mh">Appearance<span class="sp"></span><button class="ib"><svg class="i"><use href="#i-x"/></svg></button></div>
+      <div class="set-body">
+        <div class="formrow"><label>Theme</label><div><div class="select">Dark<svg class="i" style="width:14px"><use href="#i-down"/></svg></div><div class="help">System follows your desktop's light or dark setting.</div></div></div>
+        <div class="formrow"><label>Accent colour</label><div><div class="select">Custom<svg class="i" style="width:14px"><use href="#i-down"/></svg></div>
+          <div style="display:flex;gap:8px;margin-top:10px;align-items:center">
+            <i style="width:16px;height:16px;border-radius:50%;background:#3478f6"></i><i style="width:16px;height:16px;border-radius:50%;background:#9b59d0"></i><i style="width:16px;height:16px;border-radius:50%;background:#e0569e"></i><i style="width:16px;height:16px;border-radius:50%;background:#e5484d;box-shadow:0 0 0 2px var(--bg-panel),0 0 0 3px #e5484d"></i><i style="width:16px;height:16px;border-radius:50%;background:#f08c2c"></i><i style="width:16px;height:16px;border-radius:50%;background:#e7b416"></i><i style="width:16px;height:16px;border-radius:50%;background:#3fa94f"></i><i style="width:16px;height:16px;border-radius:50%;background:#8e8e93"></i>
+            <div class="field" style="height:28px;width:96px;margin-left:6px;font-family:var(--mono);font-size:12px">#e5484d</div></div>
+          <div class="help">Your own colour: unread dots, the selected row, focus and the primary button.</div></div></div>
+        <div class="formrow"><label>Reader font</label><div><div class="select">Inter<svg class="i" style="width:14px"><use href="#i-down"/></svg></div><div class="help">OpenMono sets the whole reader in monospace, like rssterm 0.1.</div></div></div>
+        <div class="formrow"><label>Scale</label><div><div style="display:flex;align-items:center;gap:12px;height:32px"><div style="flex:1;height:4px;background:var(--bg-track);border-radius:9px;position:relative"><i style="position:absolute;left:0;width:40%;height:4px;background:var(--accent);border-radius:9px"></i><i style="position:absolute;left:calc(40% - 7px);top:-5px;width:14px;height:14px;border-radius:50%;background:#fff;border:2px solid var(--accent)"></i></div><span style="font-family:var(--mono);color:var(--text-primary)">100 %</span></div>
+          <div style="display:flex;gap:10px;align-items:center;margin-top:8px;color:var(--text-primary);font-weight:500"><span class="toggle"></span>Follow the system font size</div></div></div>
+      </div>
+    </div>
+  </div></div>
+
+  <!-- Keys -->
+  <div class="dim" id="dlg-help"><div class="modal" style="width:640px">
+    <div class="mh">Keyboard<span class="sp"></span><span style="font-size:12px;color:var(--text-faint);font-weight:400;margin-right:10px">from the same table the keys run on</span><button class="ib"><svg class="i"><use href="#i-x"/></svg></button></div>
+    <div class="keys">
+      <h4>Move</h4>
+      <div><span>Next / previous article</span><span><kbd>j</kbd><kbd>k</kbd></span></div>
+      <div><span>First / last article</span><span><kbd>g</kbd><kbd>g</kbd>&nbsp;<kbd>G</kbd></span></div>
+      <div><span>Open in reader</span><span><kbd>↵</kbd></span></div>
+      <div><span>Page reader down / up</span><span><kbd>space</kbd><kbd>⇧space</kbd></span></div>
+      <h4>Article</h4>
+      <div><span>Open original</span><span><kbd>o</kbd></span></div>
+      <div><span>Star</span><span><kbd>s</kbd></span></div>
+      <div><span>Save for later</span><span><kbd>d</kbd></span></div>
+      <div><span>Mark read / unread</span><span><kbd>m</kbd></span></div>
+      <div><span>Copy link / text</span><span><kbd>y</kbd><kbd>Y</kbd></span></div>
+      <div><span>Mark scope read</span><span><kbd>M</kbd></span></div>
+      <h4>App</h4>
+      <div><span>Search</span><span><kbd>/</kbd><kbd>⌘F</kbd></span></div>
+      <div><span>Unread only</span><span><kbd>u</kbd></span></div>
+      <div><span>Refresh all</span><span><kbd>r</kbd><kbd>⌘R</kbd></span></div>
+      <div><span>Add feed</span><span><kbd>a</kbd></span></div>
+      <div><span>Settings</span><span><kbd>,</kbd><kbd>⌘,</kbd></span></div>
+      <div><span>Back / clear search</span><span><kbd>esc</kbd></span></div>
+    </div>
+  </div></div>
+</div>
+
+  </div></div>
+</div>
+
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-sidebar" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
+  <symbol id="i-left" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></symbol>
+  <symbol id="i-right" viewBox="0 0 24 24"><path d="M9 18l6-6-6-6"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+  <symbol id="i-cols3" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 4v16M14 4v16"/></symbol>
+  <symbol id="i-cols2" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M11 4v16"/></symbol>
+  <symbol id="i-doc" viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h4"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></symbol>
+  <symbol id="i-inbox" viewBox="0 0 24 24"><path d="M3 13l3-8h12l3 8v6H3z"/><path d="M3 13h5l1 3h6l1-3h5"/></symbol>
+  <symbol id="i-dot" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 3l2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z"/></symbol>
+  <symbol id="i-bookmark" viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4-6 4z"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></symbol>
+  <symbol id="i-rss" viewBox="0 0 24 24"><path d="M5 11a8 8 0 0 1 8 8M5 5a14 14 0 0 1 14 14"/><circle cx="6" cy="18" r="1.2"/></symbol>
+  <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M4 20h16"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12l5 5L20 7"/></symbol>
+  <symbol id="i-ext" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5v.5"/></symbol>
+  <symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c1 0 1.5-.8 1.5-1.6 0-1.2-1-1.6-1-2.6 0-1 .8-1.8 1.8-1.8H17a4 4 0 0 0 4-4c0-4.4-4-8-9-8z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7" r="1"/><circle cx="15" cy="7.5" r="1"/></symbol>
+  <symbol id="i-db" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></symbol>
+  <symbol id="i-key" viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></symbol>
+  <symbol id="i-sync" viewBox="0 0 24 24"><path d="M4 12a8 8 0 0 1 14-5.3L20 9M20 4v5h-5M20 12a8 8 0 0 1-14 5.3L4 15M4 20v-5h5"/></symbol>
+</svg>
+
+<script>
+// Fixture data: the same set as src/lib/demo.ts (the original design handoff).
+const M=60,H=3600,D=86400;
+const folders=[{id:1,name:"dev",open:true},{id:2,name:"design",open:true},{id:3,name:"industry",open:false}];
+const feeds=[["Hacker News",1,"#ff6600"],["GitHub Blog",1,"#e6e6e6"],["Lobsters",1,"#ac130d"],["CSS-Tricks",2,"#f2cf76"],["Smashing Mag",2,"#e85c33"],["The Verge",3,"#e5127d"],["Ars Technica",3,"#ff4e00"],["Stratechery",3,"#7aa7d6"]]
+  .map(([t,f,c],i)=>({id:i+1,title:t,folder:f,color:c,err:t==="Stratechery"}));
+const SEED=[[1,"Show HN: a local-first sync engine written in Rust",18*M,0,0,0,"swyx"],[1,"The hidden cost of microservices at scale",41*M,0,0,0,"dfranke"],[5,"Designing calm interfaces — and why attention is the real currency",2*H,0,1,0,"maya_ellison"],[4,"Container queries are finally everywhere",3*H,0,0,1,"chriscoyier"],[6,"Apple's new chip pushes on-device AI further",4*H,0,0,0,"nilaypatel"],[2,"Introducing repository rulesets for everyone",5*H,1,0,0,"github"],[7,"Inside the race to standardize passkeys",6*H,1,0,1,"dgoodin"],[3,"SQLite as an application file format, revisited",8*H,1,1,0,"pushcx"],[8,"The platform shift nobody is pricing in",D,1,0,0,"benthompson"],[1,"Why your database is slower than you think",2*D,0,0,0,"jepsen"],[3,"A tiny window manager in 600 lines of C",2*D+3*H,0,0,0,"pushcx"],[6,"The quiet death of the settings screen",3*D,0,1,0,"nilaypatel"],[4,"Subgrid, one year on",3*D+5*H,1,0,0,"rachelandrew"],[7,"What actually happens when you type a URL",4*D,0,0,0,"dgoodin"],[2,"Shipping smaller binaries with link-time optimization",5*D,0,0,0,"github"],[3,"Why Rust's borrow checker finally clicked for me",5*D+4*H,0,0,0,"pushcx"],[1,"Rust in the kernel, two years on",6*D,1,0,0,"ojwb"]];
+const arts=SEED.map(([f,t,age,r,s,sv,a],i)=>({id:i,feed:feeds[f-1],title:t,age,read:!!r,star:!!s,save:!!sv,author:a}));
+const ago=s=>s<H?Math.round(s/M)+"m":s<D?Math.round(s/H)+"h":Math.round(s/D)+"d";
+const slug=t=>t.toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"").slice(0,28);
+
+let scope={kind:"all"}, sel=2, query="";
+const inScope=a=>scope.kind==="all"||(scope.kind==="unread"&&!a.read)||(scope.kind==="starred"&&a.star)||(scope.kind==="saved"&&a.save)||(scope.kind==="feed"&&a.feed.id===scope.id)||(scope.kind==="folder"&&a.feed.folder===scope.id);
+const visible=()=>arts.filter(a=>inScope(a)&&(!query||(a.title+" "+a.feed.title).toLowerCase().includes(query.toLowerCase())));
+const unread=p=>arts.filter(a=>!a.read&&p(a)).length;
+const ic=(n,st="")=>`<svg class="i" ${st}><use href="#i-${n}"/></svg>`;
+
+function scopeName(){return scope.kind==="feed"?feeds[scope.id-1].title:scope.kind==="folder"?folders[scope.id-1].name:{all:"All feeds",unread:"Unread",starred:"Starred",saved:"Read later"}[scope.kind]}
+function renderSide(){
+  const cur=(k,id)=>scope.kind===k&&(id==null||scope.id===id)?" cur":"";
+  const n=(v)=>`<span class="n${v?" hot":""}">${v||""}</span>`;
+  let h=`<div class="sec">Views</div>
+  <div class="row${cur("all")}" data-k="all">${ic("inbox")}<span class="lbl">All feeds</span>${n(unread(()=>1))}</div>
+  <div class="row${cur("unread")}" data-k="unread">${ic("dot")}<span class="lbl">Unread</span>${n(0)}</div>
+  <div class="row${cur("starred")}" data-k="starred">${ic("star")}<span class="lbl">Starred</span><span class="n">${arts.filter(a=>a.star).length}</span></div>
+  <div class="row${cur("saved")}" data-k="saved">${ic("bookmark")}<span class="lbl">Read later</span><span class="n">${arts.filter(a=>a.save).length}</span></div>
+  <div class="sec">Folders</div>`;
+  for(const f of folders){
+    h+=`<div class="row${cur("folder",f.id)}" data-k="folder" data-id="${f.id}"><svg class="i chev" data-tog="${f.id}" style="transform:rotate(${f.open?0:-90}deg)"><use href="#i-down"/></svg>${ic("folder","style='margin-left:-4px'")}<span class="lbl">${f.name}</span>${n(unread(a=>a.feed.folder===f.id))}</div>`;
+    if(f.open) for(const fd of feeds.filter(x=>x.folder===f.id))
+      h+=`<div class="row feed${cur("feed",fd.id)}" data-k="feed" data-id="${fd.id}"><span class="badge" style="background:${fd.color}">${fd.title[0]}</span><span class="lbl">${fd.title}</span>${fd.err?'<span class="err" title="503 · retrying in 30 min"></span>':""}${n(unread(a=>a.feed.id===fd.id))}</div>`;
+  }
+  h+=`<div class="sec">Sync</div>
+  <div class="row">${ic("sync")}<span class="lbl">8 feeds</span><span class="n">1 failing</span></div>
+  <div class="sync"><div class="bar"><i style="width:100%"></i></div><div class="t">synced 2m ago · next 13m</div></div>
+  <div class="sec">Subscriptions</div>
+  <div class="row" data-dlg="add">${ic("plus")}<span class="lbl">Add feed…</span></div>
+  <div class="row">${ic("upload")}<span class="lbl">Import OPML…</span></div>`;
+  side.innerHTML=h;
+}
+function hl(t){if(!query)return t;const i=t.toLowerCase().indexOf(query.toLowerCase());return i<0?t:t.slice(0,i)+"<mark>"+t.slice(i,i+query.length)+"</mark>"+t.slice(i+query.length)}
+function renderList(){
+  const v=visible(); if(sel>=v.length)sel=Math.max(0,v.length-1);
+  rows.innerHTML=v.map((a,i)=>`<div class="ar${a.read?" read":""}${i===sel?" sel":""}" data-i="${i}"><span class="d"></span><span class="t"><em>${hl(a.title)}</em>${a.star?'<span class="mk star">★</span>':""}${a.save?'<span class="mk save">↓</span>':""}</span><span class="f">${hl(a.feed.title)}</span><span class="a">${ago(a.age)}</span></div>`).join("");
+  const f=scope.kind==="feed"?feeds[scope.id-1]:null;
+  crumbs.innerHTML=`<span>${ic("home")}All feeds</span>`+(f?`<span class="sep">/</span><span>${ic("folder")}${folders[f.folder-1].name}</span><span class="sep">/</span><span class="last">${f.title}</span>`:scope.kind!=="all"?`<span class="sep">/</span><span class="last">${scopeName()}</span>`:"");
+  sbpath.innerHTML="/ › "+(f?folders[f.folder-1].name+" › <b>"+f.title+"</b>":"<b>"+scopeName()+"</b>");
+  sbcount.textContent=`${v.length?sel+1:0} of ${v.length} · ${unread(()=>1)} unread · synced 2m ago`;
+  if(!query) q.textContent="Search "+(f?f.title:scopeName().toLowerCase()==="all feeds"?"all feeds":scopeName());
+  renderDoc(v[sel]);
+}
+const CALM=`<p>Every interface makes a demand on the person using it. Some ask for a glance; others ask for everything you have. The difference between the two is rarely the number of features — it is the number of decisions the design quietly makes on your behalf.</p>
+<p>A calm interface is not an empty one. It is an interface that knows what you came for and puts that first, then lets the rest recede until you reach for it. Reading is the clearest test of this.</p>
+<h2>Attention is a budget, not a well</h2>
+<p>Treat every notification, badge, and animated flourish as a withdrawal. Spend where it matters and stay quiet everywhere else. The unread dot earns its place precisely because the rest of the screen refuses to compete with it.</p>
+<blockquote>“The best reader is the one you forget you are using.”</blockquote>
+<p>This is why restraint reads as quality. When the palette holds to neutral greys and a single accent, the eye stops hunting for meaning in colour and returns to the words. Even small things, like setting <code>font-feature-settings</code> for tabular numbers, add up.</p>
+<p>Read more on <a>the author's site</a>.</p>`;
+const GEN=t=>`<p>${t}. This is demo content: the mockup ships the fixture set from <code>src/lib/demo.ts</code> so every state can be explored.</p><p>In the app this is the publisher's own markup, sanitized in Rust at ingest and turned into GPUI text blocks when the article opens — headings, quotes, lists, code and images, with anything else falling back to its text.</p><h2>What the reader styles</h2><p>Headings, block quotes marked with the accent, inline <code>code</code> in OpenMono, and <a>links</a> in the accent's text colour.</p><blockquote>“Restraint reads as quality.”</blockquote><p>Everything else recedes.</p>`;
+const C=(who,age,txt,kids="")=>`<div class="cm"><div class="who">${who} <span>· ${age}</span></div><div class="tx">${txt}</div>${kids}</div>`;
+const K=(n,inner)=>`<div class="kids"><span class="rail" title="Collapse thread"></span>${inner}<span class="more">[+${n}]</span></div>`;
+const HN=`<div class="linkcard">${ic("ext","style='color:var(--text-muted)'")}<div style="flex:1"><div class="h">Read the full article</div><div class="u">example.com/show-hn-sync-engine</div></div><div class="btn">Open <kbd>o</kbd></div></div>
+<div class="hr"></div>
+<div class="chead"><b>142 comments</b><a>view on HN ↗</a><span class="sp2"></span><span class="hint">click a rail to collapse a thread</span></div>`+
+C("jitl","12m ago","<p>How do you handle conflicts when two devices edit the same row offline? Last-writer-wins on the whole row, or per field?</p>",
+  K(3,C("swyx","9m ago","<p>Per field, with hybrid logical clocks. Rows are bags of registers, so concurrent edits to different columns both survive.</p>",
+    K(2,C("jitl","6m ago","<p>Nice. And deletes? Tombstones forever, or do you compact them?</p>",
+      K(1,C("swyx","3m ago","<p>Compacted once every known device has acknowledged past them. A device that comes back after that gets a full resync.</p>")))))))+
+C("tptacek","15m ago","<p>The interesting part is the SQLite-as-a-log trick in the README. Using the WAL as the replication stream means you get crash safety for free.</p>",
+  K(1,C("dfranke","11m ago","<p>Until someone runs <code>VACUUM</code> on it. Ask me how I know.</p>")))+
+C("pvg","17m ago","<p>Related discussion from last year: <a>Local-first software (2019)</a>.</p>");
+
+function renderDoc(a){
+  if(!a){doc.innerHTML=`<div style="padding-top:120px;text-align:center;color:var(--text-faint)">Nothing here.<br><span style="font-size:12px">Press <kbd>esc</kbd> to clear the search.</span></div>`;return}
+  const body=a.title.startsWith("Designing calm")?CALM:a.title.startsWith("Show HN")?HN:GEN(a.title);
+  doc.innerHTML=`<div class="path">${folders[a.feed.folder-1].name} / ${a.feed.title} / ${slug(a.title)}</div>
+  <h1>${a.title}</h1>
+  <div class="meta">${a.author} · ${ago(a.age)} ago · ${a.title.startsWith("Show HN")?"142 comments":"6 min read"}</div>
+  <div class="acts">
+    <div class="btn${a.star?" on":""}" data-act="star">${ic("star")}${a.star?"Starred":"Star"} <kbd>s</kbd></div>
+    <div class="btn" data-act="read">${ic("check")}Mark ${a.read?"unread":"read"} <kbd>m</kbd></div>
+    <div class="btn" data-act="save">${ic("bookmark")}${a.save?"Saved":"Save"} <kbd>d</kbd></div>
+    <div class="btn">${ic("ext")}Open <kbd>o</kbd></div>
+  </div>
+  <div class="body">${body}</div>`;
+}
+function render(){renderSide();renderList()}
+
+// interactions
+side.addEventListener("click",e=>{
+  const t=e.target.closest("[data-tog]"); if(t){folders[t.dataset.tog-1].open^=1;renderSide();return}
+  const d=e.target.closest("[data-dlg]"); if(d){setState("add");return}
+  const r=e.target.closest(".row[data-k]"); if(!r)return;
+  scope={kind:r.dataset.k,id:r.dataset.id?+r.dataset.id:undefined}; sel=0; render();
+});
+side.addEventListener("contextmenu",e=>{const r=e.target.closest(".row.feed");if(!r)return;e.preventDefault();const w=win.getBoundingClientRect(),s=w.width/1420||1;menu.style.left=(e.clientX-w.left)/s+"px";menu.style.top=(e.clientY-w.top)/s+"px";menu.classList.add("show")});
+rows.addEventListener("click",e=>{const r=e.target.closest(".ar");if(!r)return;sel=+r.dataset.i;const a=visible()[sel];a.read=true;render()});
+doc.addEventListener("click",e=>{
+  const rail=e.target.closest(".rail,.more"); if(rail){rail.parentElement.classList.toggle("closed");return}
+  const b=e.target.closest("[data-act]"); if(!b)return; act(b.dataset.act);
+});
+function act(k){const a=visible()[sel];if(!a)return;if(k==="star")a.star=!a.star;if(k==="read")a.read=!a.read;if(k==="save")a.save=!a.save;render()}
+document.addEventListener("click",e=>{if(!e.target.closest(".menu,#states"))menu.classList.remove("show")});
+document.addEventListener("keydown",e=>{
+  if(document.querySelector(".dim.show")){if(e.key==="Escape")setState("main");return}
+  if(mode.classList.contains("ins")){
+    if(e.key==="Escape"){query="";setMode(false);render();return}
+    if(e.key==="Enter"){setMode(false);return}
+    if(e.key==="Backspace")query=query.slice(0,-1);else if(e.key.length===1)query+=e.key;else return;
+    sel=0;q.innerHTML=query+'<span class="caret"></span>';renderList();e.preventDefault();return;
+  }
+  const v=visible();
+  if(e.key==="j"||e.key==="ArrowDown"){sel=Math.min(v.length-1,sel+1);renderList()}
+  else if(e.key==="k"||e.key==="ArrowUp"){sel=Math.max(0,sel-1);renderList()}
+  else if(e.key==="G"){sel=v.length-1;renderList()}
+  else if(e.key==="s")act("star"); else if(e.key==="m")act("read"); else if(e.key==="d")act("save");
+  else if(e.key==="/"){e.preventDefault();setMode(true)}
+  else if(e.key==="?")setState("help"); else if(e.key==="a")setState("add"); else if(e.key===",")setState("settings");
+  else return;
+  document.querySelector(".ar.sel")?.scrollIntoView({block:"nearest"});
+});
+function setMode(ins){mode.textContent=ins?"INSERT":"NORMAL";mode.classList.toggle("ins",ins);search.classList.toggle("active",ins);rows.classList.toggle("focused",!ins);if(ins)q.innerHTML=query+'<span class="caret"></span>'}
+
+function setState(s){
+  document.querySelectorAll("#states button").forEach(b=>b.classList.toggle("on",b.dataset.s===s));
+  document.querySelectorAll(".dim").forEach(d=>d.classList.remove("show"));
+  menu.classList.remove("show"); toast.classList.remove("show"); win.classList.remove("narrow");
+  query=""; setMode(false); scope={kind:"all"};
+  if(s==="main"){sel=2}
+  if(s==="hn"){scope={kind:"feed",id:1};sel=0}
+  if(s==="search"){query="rust";sel=0;render();setMode(true);fit();return}
+  if(s==="menu"){scope={kind:"feed",id:8};sel=0;folders[2].open=true;render();const r=side.querySelector('.row.feed[data-id="8"]');menu.style.left=(r.offsetLeft+110)+"px";menu.style.top=(r.offsetTop+r.offsetHeight+2)+"px";menu.classList.add("show");toast.classList.add("show");fit();return}
+  if(["add","settings","help"].includes(s))document.getElementById("dlg-"+s).classList.add("show");
+  if(s==="narrow")win.classList.add("narrow");
+  render(); fit();
+}
+document.getElementById("states").addEventListener("click",e=>{const b=e.target.closest("button");if(b)setState(b.dataset.s)});
+function fit(){const st=document.querySelector(".stage"),w=win.offsetWidth;const s=Math.min(1,(st.clientWidth-32)/w,(st.clientHeight-16)/900);scaler.style.transform=`translateX(-50%) scale(${s})`}
+addEventListener("resize",fit);
+const p=new URLSearchParams(location.search).get("state");
+setState(p||"main");
+</script>
+</body>
+</html>
