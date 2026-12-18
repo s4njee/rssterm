@@ -18,7 +18,7 @@ built on the same `blackbird` GUI kit and **mkit** components.
   OPML, HN comments and their 860 lines of repo tests all carry over. Tauri is only touched in five
   places today (`lib.rs`, `commands.rs`, `menu.rs`, one `From<tauri::Error>`, the sync emitter).
 - **What it looks like:** xxplorer's Dark theme with its Red background tint — a flush, all but
-  black sidebar (`#040303`) with the window buttons on top, and one rounded `#0c0909` content panel
+  black sidebar (`#050303`) with the window buttons on top, and one rounded `#0c0909` content panel
   holding the toolbar (breadcrumb +
   search), a single-line virtualized article table, the reader and xxplorer's status bar. Inter for
   UI and prose, OpenMono for data. The accent is xxplorer's **Red** preset (`#e5484d`): it marks
@@ -221,7 +221,7 @@ screenshots: xxplorer's `design/mac/dark-*.webp`.
   in xcalibur `2a7f19a0`). It is applied to the tokens before mkit's theme is built, so every
   surface agrees. Backgrounds go to 45 % of the theme's brightness and borders keep theirs. Both
   lean toward hue 0° by a quarter of the grey at most, and never more than 2 levels of 255:
-  canvas/sidebar `#040303`, panel/app `#0c0909`, alt row `#0e0b0b`, controls/raised `#120f0f`,
+  canvas/sidebar `#050303`, panel/app `#0c0909`, alt row `#0e0b0b`, controls/raised `#120f0f`,
   active/track `#171414`; borders `#2f2c2c`, subtle `#2b2828`, row `#262323`. Not tinted:
   `bg_control_selected`, `border_strong`, text and the accent. The light and high-contrast themes
   ignore it. xxplorer's `tint_backgrounds` lives in `xx-ui/src/theme.rs`, not in `blackbird`:
@@ -239,7 +239,7 @@ screenshots: xxplorer's `design/mac/dark-*.webp`.
 
 | Region | Spec |
 |---|---|
-| Sidebar | 232 px, full height, flush on `bg_sidebar` (`#040303` with the Red tint), no panel of its own. Top 48 px: window buttons (traffic lights on macOS, csd controls on Linux) + icon buttons (toggle sidebar, add feed). Section headings in sentence case, 13/600 `text_primary` (`Views`, `Folders`, `Sync`, `Subscriptions`). Rows 26 px, 13/400 `text_secondary` with an 16 px line icon; hover `bg_control`, current `bg_control_active`. Folders disclose; feeds indent 14 px. Unread counts OpenMono 11.5 `text_faint`, right-aligned. **Sync** shows "Synced 2m ago" with a thin `bg_track` bar like xxplorer's disk bar under *Root*. |
+| Sidebar | 232 px, full height, flush on `bg_sidebar` (`#050303` with the Red tint), no panel of its own. Top 48 px: window buttons (traffic lights on macOS, csd controls on Linux) + icon buttons (toggle sidebar, add feed). Section headings in sentence case, 13/600 `text_primary` (`Views`, `Folders`, `Sync`, `Subscriptions`). Rows 26 px, 13/400 `text_secondary` with an 16 px line icon; hover `bg_control`, current `bg_control_active`. Folders disclose; feeds indent 14 px. Unread counts OpenMono 11.5 `text_faint`, right-aligned. **Sync** shows "Synced 2m ago" with a thin `bg_track` bar like xxplorer's disk bar under *Root*. |
 | Content panel | Fills the rest with a 6 px margin top/right/bottom, `bg_panel`, 1 px `border_window`, `radius_panel` 10. Holds toolbar, panes and status bar. |
 | Toolbar | 48 px, bottom `border_subtle`. Left: ↑ (up to folder), ‹ › history, breadcrumb with icons (`⌂ All feeds / ▢ dev / Hacker News`, last segment 600 `text_primary`). Right: segmented control (3 panes / list + reader / reader only) on `bg_control`, search field 190 px ("Search Hacker News", `/` hint), Refresh text button with icon, `…`. |
 | Article table | 540 px default, resizable 360–760 with a 1 px `border_subtle` divider. Header 28 px: `Title ▾`, `Feed`, `Age` in 12/600 `text_secondary`, sentence case. Rows 28 px, inset 6 px with `radius_chip` on the selected row. Unread: dot + 13/500 `text_primary`. Read: 13/400 `text_faint`. Feed column `text_muted`, age column OpenMono `text_faint` right-aligned. Scrollbar thin `border_strong` thumb. |
@@ -292,6 +292,22 @@ Each ends with `cargo fmt --check`, `cargo clippy --all-targets -D warnings`, `c
 | **G6 — cutover (2 days)** | Delete `src/`, `index.html`, `package*.json`, `pnpm-*`, `vite`/`svelte` configs, `src-tauri/`, `scripts/screenshots.mjs`; new README + screenshots; CI on macOS + Linux | One binary, no Node; dogfood a week before tagging |
 
 Total: roughly 5–6 weeks of evenings-and-weekends pace; G0 decides whether 5.1 needs more.
+
+**G0 status (17 Dec 2026): go on all three spikes.** The spike crate is `xcalibur/rssterm/spikes`
+(branch `rssterm-g0`); its `README.md` links each spike's `RESULTS.md`:
+
+- **5.1:** 50 of 50 articles convert with all their text, in under 0.6 ms each.
+- **5.2:** `img(url)` works once rssterm installs its own HTTP client. 21 of the 24 corpus images
+  load; the 3 that don't are AVIF, a follow-up.
+- **5.3:** drag-selection across blocks and `cmd-c` pass 9 headless checks.
+- **Tint:** `tint_backgrounds` now lives in `blackbird::theme` as `Palette::with_tint`.
+
+What the spikes added to G2/G3:
+
+- Inter Italic for `<em>`;
+- AVIF decoding in the HTTP client;
+- lazy image loading;
+- word/line selection and auto-scroll while dragging.
 
 ---
 
