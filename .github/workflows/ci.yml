@@ -31,17 +31,13 @@ jobs:
         with:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
+      # One workspace at the root: crates/rss-core and the src-tauri shell.
       - name: fmt
-        working-directory: src-tauri
-        run: cargo fmt --check
+        run: cargo fmt --all --check
       - name: clippy
-        working-directory: src-tauri
         # The UI is not built here; --all-targets covers lib, bins and tests.
         run: cargo clippy --all-targets -- -D warnings
       - name: test
-        working-directory: src-tauri
         run: cargo test
 
   audit:
@@ -65,8 +61,6 @@ jobs:
           cache: npm
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
       - run: npm ci
       # Proves the bundle still assembles; not signed, not released.
       - run: npm run tauri build -- --debug --bundles app

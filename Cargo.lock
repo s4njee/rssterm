@@ -3214,10 +3214,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "rssterm"
+name = "rss-core"
 version = "0.1.0"
 dependencies = [
  "ammonia",
+ "async-channel",
  "chrono",
  "feed-rs",
  "quick-xml",
@@ -3226,13 +3227,24 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.0",
+ "thiserror 2.0.18",
+ "tokio",
+ "url",
+]
+
+[[package]]
+name = "rssterm"
+version = "0.1.0"
+dependencies = [
+ "async-channel",
+ "rss-core",
+ "serde",
+ "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
  "tauri-plugin-opener",
  "tauri-plugin-window-state",
- "thiserror 2.0.18",
- "tokio",
  "url",
 ]
 

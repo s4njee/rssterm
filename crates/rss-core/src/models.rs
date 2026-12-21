@@ -104,7 +104,20 @@ pub struct ImportReport {
     pub errors: Vec<String>,
 }
 
-/* ---- Sync events (backend -> frontend) ---- */
+/* ---- Sync events (core -> shell) ---- */
+
+/// Progress of a sync, sent on the channel given to [`crate::sync`].
+///
+/// One run is `Started`, then a `FeedUpdated` or `Error` per feed as each
+/// finishes, then `Finished`. The Tauri shell forwards these as its `sync:*`
+/// events; the GPUI app will drain them on its foreground executor.
+#[derive(Debug, Clone)]
+pub enum SyncEvent {
+    Started,
+    FeedUpdated(SyncFeedUpdated),
+    Finished(SyncFinished),
+    Error(SyncErrorEvent),
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -129,12 +142,4 @@ pub struct SyncErrorEvent {
     /// `None` when the failure is not specific to one feed.
     pub feed_id: Option<i64>,
     pub message: String,
-}
-
-/// Event names. Keep in sync with `SYNC_EVENTS` in `src/lib/types.ts`.
-pub mod events {
-    pub const SYNC_STARTED: &str = "sync:started";
-    pub const SYNC_FEED_UPDATED: &str = "sync:feed-updated";
-    pub const SYNC_FINISHED: &str = "sync:finished";
-    pub const SYNC_ERROR: &str = "sync:error";
 }

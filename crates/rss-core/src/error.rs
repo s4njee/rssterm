@@ -59,12 +59,6 @@ impl From<url::ParseError> for AppError {
     }
 }
 
-impl From<tauri::Error> for AppError {
-    fn from(e: tauri::Error) -> Self {
-        AppError::Other(e.to_string())
-    }
-}
-
 /// `{ "kind": "network", "message": "..." }`
 impl Serialize for AppError {
     // Spelled out because the `Result<T>` alias below shadows std's in this module.

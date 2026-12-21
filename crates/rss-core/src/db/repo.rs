@@ -15,7 +15,7 @@
 //!   ordinary race of acting on a stale sidebar look like a failure.
 
 use rusqlite::types::Value;
-use rusqlite::{params, params_from_iter, Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 
 use crate::error::{AppError, Result};
 use crate::models::{ArticleFull, ArticleListItem, Feed, Filter, Folder, UnreadSummary};
@@ -227,7 +227,9 @@ pub fn get_feed(conn: &Connection, id: i64) -> Result<Feed> {
 ///
 /// Folds only the differences that are never meaningful: case in the scheme and
 /// host, which the spec says are case-insensitive, a trailing slash on the path,
-/// and the fragment, which is not sent to the server at all.
+/// the fragment, which is not sent to the server at all, and a port that is the
+/// scheme's default anyway (`https://x:443/` is `https://x/`). Any other port is
+/// kept: a self-hosted reader on `:8080` is not the site on `:443`.
 ///
 /// Deliberately keeps the query string, since plenty of feeds live at
 /// `?format=rss`, and deliberately does *not* fold `http` into `https` or strip
@@ -239,12 +241,15 @@ fn feed_url_key(feed_url: &str) -> String {
         // Not a URL we can reason about; fall back to comparing it literally.
         return feed_url.trim().to_string();
     };
-    // Url::parse has already lowercased the scheme and host.
+    // Url::parse has already lowercased the scheme and host, and `port()` is
+    // `None` when the port is the scheme's default.
+    let port = url.port().map(|p| format!(":{p}")).unwrap_or_default();
     let query = url.query().map(|q| format!("?{q}")).unwrap_or_default();
     format!(
-        "{}://{}{}{}",
+        "{}://{}{}{}{}",
         url.scheme(),
         url.host_str().unwrap_or_default(),
+        port,
         url.path().trim_end_matches('/'),
         query
     )

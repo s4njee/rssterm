@@ -1,20 +1,23 @@
 //! The sync engine: fetch, parse, store, and tell the UI about it.
+//!
+//! Progress goes out as [`SyncEvent`]s on an [`async_channel`] the caller
+//! owns, so the engine knows nothing about the window it is reporting to. The
+//! futures here need a tokio runtime (reqwest and the timers use it).
 
 pub mod fetch;
 pub mod hn;
 pub mod parse;
 pub mod sanitize;
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use tauri::{AppHandle, Emitter};
 use tokio::sync::Semaphore;
 use url::Url;
 
-use crate::db::{repo, Db};
+use crate::db::{Db, repo};
 use crate::error::{AppError, Result};
-use crate::models::{events, Feed, SyncErrorEvent, SyncFeedUpdated, SyncFinished};
+use crate::models::{Feed, SyncErrorEvent, SyncEvent, SyncFeedUpdated, SyncFinished};
 use crate::settings;
 
 /// Feeds fetched at once. Enough to make a refresh feel instant on a normal
@@ -22,8 +25,18 @@ use crate::settings;
 const CONCURRENCY: usize = 6;
 
 /// How often the scheduler wakes to check whether a sync is due. This is not
-/// the sync interval — that is a user setting. See [`spawn_scheduler`].
+/// the sync interval — that is a user setting. See [`run_scheduler`].
 const SCHEDULER_TICK: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Where sync progress goes. Unbounded: a run sends a few events per feed, and
+/// a slow reader must never hold up the sync.
+pub type SyncEvents = async_channel::Sender<SyncEvent>;
+
+/// Sends `event` if anyone is still listening. A closed channel means the UI
+/// has gone away, which is no reason to stop writing to the database.
+fn emit(events: &SyncEvents, event: SyncEvent) {
+    let _ = events.try_send(event);
+}
 
 /// Guards against overlapping syncs — a second refresh while one is running
 /// would double the requests and race on the same rows for no benefit.
@@ -45,7 +58,7 @@ pub struct SyncToken(Arc<SyncGuard>);
 
 impl Drop for SyncToken {
     fn drop(&mut self) {
-        self.0 .0.store(false, Ordering::Release);
+        self.0.0.store(false, Ordering::Release);
     }
 }
 
@@ -111,15 +124,15 @@ async fn sync_feed(db: &Db, feed_id: i64) -> Result<usize> {
 ///
 /// One feed's failure is recorded against that feed and never aborts the batch:
 /// a dead subscription must not stop the other 30 from updating.
-async fn sync_many(app: &AppHandle, db: Arc<Db>, feed_ids: Vec<i64>) {
-    let _ = app.emit(events::SYNC_STARTED, ());
+async fn sync_many(events: &SyncEvents, db: Arc<Db>, feed_ids: Vec<i64>) {
+    emit(events, SyncEvent::Started);
 
     let semaphore = Arc::new(Semaphore::new(CONCURRENCY));
     let mut tasks = tokio::task::JoinSet::new();
 
     for feed_id in feed_ids {
         let db = db.clone();
-        let app = app.clone();
+        let events = events.clone();
         let semaphore = semaphore.clone();
 
         tasks.spawn(async move {
@@ -128,21 +141,21 @@ async fn sync_many(app: &AppHandle, db: Arc<Db>, feed_ids: Vec<i64>) {
 
             match sync_feed(&db, feed_id).await {
                 Ok(new_count) => {
-                    let _ = app.emit(
-                        events::SYNC_FEED_UPDATED,
-                        SyncFeedUpdated { feed_id, new_count },
+                    emit(
+                        &events,
+                        SyncEvent::FeedUpdated(SyncFeedUpdated { feed_id, new_count }),
                     );
                     true
                 }
                 Err(error) => {
                     let message = error.to_string();
                     let _ = db.with(|conn| repo::mark_feed_error(conn, feed_id, &message));
-                    let _ = app.emit(
-                        events::SYNC_ERROR,
-                        SyncErrorEvent {
+                    emit(
+                        &events,
+                        SyncEvent::Error(SyncErrorEvent {
                             feed_id: Some(feed_id),
                             message,
-                        },
+                        }),
                     );
                     false
                 }
@@ -159,24 +172,24 @@ async fn sync_many(app: &AppHandle, db: Arc<Db>, feed_ids: Vec<i64>) {
             // A panicked task must not take the whole refresh with it.
             Err(join_error) => {
                 failed += 1;
-                let _ = app.emit(
-                    events::SYNC_ERROR,
-                    SyncErrorEvent {
+                emit(
+                    events,
+                    SyncEvent::Error(SyncErrorEvent {
                         feed_id: None,
                         message: format!("sync task failed: {join_error}"),
-                    },
+                    }),
                 );
             }
         }
     }
 
-    let _ = app.emit(
-        events::SYNC_FINISHED,
-        SyncFinished {
+    emit(
+        events,
+        SyncEvent::Finished(SyncFinished {
             synced_at: repo::now(),
             feeds_synced: synced,
             feeds_failed: failed,
-        },
+        }),
     );
 }
 
@@ -200,7 +213,7 @@ fn backoff_seconds(consecutive_failures: i64) -> i64 {
 /// `force` is the difference between the user pressing `r` and the 15-minute
 /// timer firing: a scheduled run skips feeds still in backoff, an asked-for one
 /// tries everything.
-pub async fn refresh_all(app: AppHandle, db: Arc<Db>, guard: Arc<SyncGuard>, force: bool) {
+pub async fn refresh_all(events: SyncEvents, db: Arc<Db>, guard: Arc<SyncGuard>, force: bool) {
     let Some(token) = guard.try_acquire() else {
         return;
     };
@@ -208,12 +221,12 @@ pub async fn refresh_all(app: AppHandle, db: Arc<Db>, guard: Arc<SyncGuard>, for
     let candidates = match db.with(repo::feed_sync_candidates) {
         Ok(candidates) => candidates,
         Err(error) => {
-            let _ = app.emit(
-                events::SYNC_ERROR,
-                SyncErrorEvent {
+            emit(
+                &events,
+                SyncEvent::Error(SyncErrorEvent {
                     feed_id: None,
                     message: error.to_string(),
-                },
+                }),
             );
             return;
         }
@@ -235,14 +248,14 @@ pub async fn refresh_all(app: AppHandle, db: Arc<Db>, guard: Arc<SyncGuard>, for
         .map(|feed| feed.id)
         .collect();
 
-    sync_many(&app, db, feed_ids).await;
+    sync_many(&events, db, feed_ids).await;
     drop(token);
 }
 
 /// Refreshes a single feed, bypassing the whole-run guard so one feed can be
 /// retried while a full sync is running.
-pub async fn refresh_feed(app: AppHandle, db: Arc<Db>, feed_id: i64) {
-    sync_many(&app, db, vec![feed_id]).await;
+pub async fn refresh_feed(events: SyncEvents, db: Arc<Db>, feed_id: i64) {
+    sync_many(&events, db, vec![feed_id]).await;
 }
 
 /// Subscribes to `input`, which may be a feed URL or a site to discover one on.
@@ -306,38 +319,40 @@ pub async fn add_feed(db: &Db, input: &str, folder_id: Option<i64>) -> Result<Fe
     })
 }
 
-/// Starts the background refresh loop. Runs until the app exits.
+/// The background refresh loop. Never returns: spawn it on the app's tokio
+/// runtime and it runs until the app exits.
 ///
 /// Polls on a fixed tick and compares the elapsed time against the *currently
 /// configured* interval, rather than sleeping for the interval itself. That way
 /// changing 3h to 5m in settings takes effect within a minute instead of up to
 /// three hours later, and "manual only" takes effect immediately — all without
 /// a channel to signal the loop.
-pub fn spawn_scheduler(app: AppHandle, db: Arc<Db>, guard: Arc<SyncGuard>) {
-    tauri::async_runtime::spawn(async move {
-        let mut ticker = tokio::time::interval(SCHEDULER_TICK);
-        // `interval` fires immediately; a sync racing the window's first paint
-        // makes launch feel slower than it is.
+pub async fn run_scheduler(events: SyncEvents, db: Arc<Db>, guard: Arc<SyncGuard>) {
+    let mut ticker = tokio::time::interval(SCHEDULER_TICK);
+    // `interval` fires immediately; a sync racing the window's first paint
+    // makes launch feel slower than it is.
+    ticker.tick().await;
+    let mut last_run = tokio::time::Instant::now();
+
+    loop {
         ticker.tick().await;
-        let mut last_run = tokio::time::Instant::now();
 
-        loop {
-            ticker.tick().await;
-
-            let settings = db.with(settings::load).unwrap_or_default();
-            let Some(interval) = settings.sync_interval() else {
-                continue; // manual only
-            };
-            if last_run.elapsed() < interval {
-                continue;
-            }
-
-            last_run = tokio::time::Instant::now();
-            // Scheduled, so feeds in backoff are left alone.
-            refresh_all(app.clone(), db.clone(), guard.clone(), false).await;
+        let settings = db.with(settings::load).unwrap_or_default();
+        let Some(interval) = settings.sync_interval() else {
+            continue; // manual only
+        };
+        if last_run.elapsed() < interval {
+            continue;
         }
-    });
+
+        last_run = tokio::time::Instant::now();
+        // Scheduled, so feeds in backoff are left alone.
+        refresh_all(events.clone(), db.clone(), guard.clone(), false).await;
+    }
 }
+
+#[cfg(test)]
+mod event_tests;
 
 #[cfg(test)]
 mod tests {

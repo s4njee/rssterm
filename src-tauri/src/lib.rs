@@ -1,21 +1,45 @@
+//! The Tauri shell over `rss-core`: commands, the menu, and the bridge that
+//! turns the core's sync events into webview events.
+
 pub mod commands;
-pub mod db;
-pub mod error;
 pub mod menu;
-pub mod models;
-pub mod opml;
-pub mod settings;
-pub mod sync;
 
 use std::sync::Arc;
 
-use db::Db;
-use sync::SyncGuard;
+use rss_core::db::{self, Db};
+use rss_core::models::SyncEvent;
+use rss_core::settings;
+use rss_core::sync::{self, SyncEvents, SyncGuard};
+use tauri::{AppHandle, Emitter};
 
 /// Shared state for the Tauri commands.
 pub struct AppState {
     pub db: Arc<Db>,
     pub sync_guard: Arc<SyncGuard>,
+    /// Where sync progress goes; [`forward_sync_events`] passes it to the webview.
+    pub sync_events: SyncEvents,
+}
+
+/// Event names. Keep in sync with `SYNC_EVENTS` in `src/lib/types.ts`.
+pub mod events {
+    pub const SYNC_STARTED: &str = "sync:started";
+    pub const SYNC_FEED_UPDATED: &str = "sync:feed-updated";
+    pub const SYNC_FINISHED: &str = "sync:finished";
+    pub const SYNC_ERROR: &str = "sync:error";
+}
+
+/// Emits each [`SyncEvent`] as the `sync:*` event the frontend listens for,
+/// with the same payload as before the core moved out. Runs until the sender
+/// side closes, which is when the app exits.
+async fn forward_sync_events(app: AppHandle, receiver: async_channel::Receiver<SyncEvent>) {
+    while let Ok(event) = receiver.recv().await {
+        let _ = match event {
+            SyncEvent::Started => app.emit(events::SYNC_STARTED, ()),
+            SyncEvent::FeedUpdated(payload) => app.emit(events::SYNC_FEED_UPDATED, payload),
+            SyncEvent::Finished(payload) => app.emit(events::SYNC_FINISHED, payload),
+            SyncEvent::Error(payload) => app.emit(events::SYNC_ERROR, payload),
+        };
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -53,15 +77,18 @@ pub fn run() {
             }
 
             let sync_guard = Arc::new(SyncGuard::default());
+            let (sync_events, receiver) = async_channel::unbounded();
+            tauri::async_runtime::spawn(forward_sync_events(app.handle().clone(), receiver));
             app.manage(AppState {
                 db: db.clone(),
                 sync_guard: sync_guard.clone(),
+                sync_events: sync_events.clone(),
             });
 
             app.set_menu(menu::build(app.handle())?)?;
             app.on_menu_event(|app, event| menu::handle_event(app, event.id().as_ref()));
 
-            sync::spawn_scheduler(app.handle().clone(), db, sync_guard);
+            tauri::async_runtime::spawn(sync::run_scheduler(sync_events, db, sync_guard));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

@@ -3,14 +3,16 @@
 
 use tauri::State;
 
-use crate::db::repo;
-use crate::error::{AppError, Result};
-use crate::models::{
+use rss_core::db::repo;
+use rss_core::error::{AppError, Result};
+use rss_core::models::{
     ArticleFull, ArticleListItem, Feed, Filter, Folder, ImportReport, UnreadSummary,
 };
-use crate::settings::{self, Settings};
-use crate::sync::hn::HnCommentsResponse;
-use crate::{opml, sync, AppState};
+use rss_core::settings::{self, Settings};
+use rss_core::sync::hn::HnCommentsResponse;
+use rss_core::{opml, sync};
+
+use crate::AppState;
 
 /// Pagination guard: a runaway `limit` would serialize the whole database
 /// across the IPC boundary in one message.
@@ -177,24 +179,22 @@ pub async fn add_feed(
 ///
 /// This is always the user asking, so it overrides per-feed backoff.
 #[tauri::command]
-pub async fn refresh_all(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<()> {
+pub async fn refresh_all(state: State<'_, AppState>) -> Result<()> {
+    let events = state.sync_events.clone();
     let db = state.db.clone();
     let guard = state.sync_guard.clone();
     tauri::async_runtime::spawn(async move {
-        sync::refresh_all(app, db, guard, true).await;
+        sync::refresh_all(events, db, guard, true).await;
     });
     Ok(())
 }
 
 #[tauri::command]
-pub async fn refresh_feed(
-    app: tauri::AppHandle,
-    state: State<'_, AppState>,
-    id: i64,
-) -> Result<()> {
+pub async fn refresh_feed(state: State<'_, AppState>, id: i64) -> Result<()> {
+    let events = state.sync_events.clone();
     let db = state.db.clone();
     tauri::async_runtime::spawn(async move {
-        sync::refresh_feed(app, db, id).await;
+        sync::refresh_feed(events, db, id).await;
     });
     Ok(())
 }

@@ -1,0 +1,24 @@
+[package]
+name = "rss-core"
+version = "0.1.0"
+description = "rssterm's headless core: the SQLite store, feed sync, OPML and settings"
+authors = ["Sanjee Yogeswaran"]
+edition = "2024"
+rust-version = "1.85"
+license = "MIT"
+publish = false
+
+[dependencies]
+ammonia.workspace = true
+async-channel.workspace = true
+chrono.workspace = true
+feed-rs.workspace = true
+quick-xml.workspace = true
+reqwest.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+url.workspace = true

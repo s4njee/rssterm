@@ -309,6 +309,22 @@ What the spikes added to G2/G3:
 - lazy image loading;
 - word/line selection and auto-scroll while dragging.
 
+**G1 status (20 Dec 2026): done**, on the rssterm branch `gpui-g1`.
+
+- **Where rss-core lives:** `crates/rss-core`, in this repo for now. The repo root is a Cargo
+  workspace holding rss-core and `src-tauri`; the Tauri app depends on rss-core by path. §11's
+  monorepo question is still open, and rss-core can move into xcalibur with its history at G2.
+- **What moved:** db, sync, opml, settings, models and error (with hn), now edition 2024.
+- **Sync events:** sync reports `rss_core::models::SyncEvent` on an `async_channel`.
+  `sync::run_scheduler` is a plain future the shell spawns.
+  `src-tauri/src/lib.rs` re-emits each event under its old `sync:*` name, so the frontend is
+  unchanged.
+- **Tests:** all 90 existing tests pass in rss-core, plus 4 new channel tests against a local feed
+  server.
+- **The app:** the debug `.app` builds and syncs the 8 starter feeds into the UI.
+- **Fixed along the way:** `repo::feed_url_key` left out the port, so the same path on two ports
+  of one host counted as one subscription. It now keeps any port that isn't the scheme's default.
+
 ---
 
 ## 9. Testing and CI

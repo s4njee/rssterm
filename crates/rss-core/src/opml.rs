@@ -5,8 +5,8 @@
 //! outline, which keeps a deep export from Feedly or NetNewsWire landing as a
 //! flat, recognizable folder list.
 
-use quick_xml::events::Event;
 use quick_xml::Reader;
+use quick_xml::events::Event;
 
 use crate::error::{AppError, Result};
 

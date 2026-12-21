@@ -27,7 +27,7 @@ Built with **Rust + Tauri 2** and **Svelte 5**.
   them (default 90 days), never by publication date, so subscribing to a feed
   with a backlog does not delete what you just read. Starred, saved and unread
   articles are kept regardless.
-- **Two settings**, and only two. See `src-tauri/src/settings.rs` for the bar a
+- **Two settings**, and only two. See `crates/rss-core/src/settings.rs` for the bar a
   third has to clear.
 - Feed HTML is **sanitized in Rust before it is stored**, so no third-party
   script ever reaches the webview.
@@ -132,9 +132,9 @@ technology and programming feeds. It does not insert fabricated articles.
 
 ```sh
 npm run check                      # svelte-check
-cd src-tauri && cargo test         # unit tests
-cd src-tauri && cargo clippy --all-targets
-cd src-tauri && cargo fmt --check
+cargo test                         # unit tests, from the repo root
+cargo clippy --all-targets -- -D warnings
+cargo fmt --all --check
 ```
 
 ### Build
@@ -155,12 +155,14 @@ src/                  Svelte frontend
     keyboard.ts       the global key map
     demo.ts           in-memory backend for the browser demo (dev only)
     components/
-src-tauri/src/        Rust backend
-  commands.rs         the IPC surface
+crates/rss-core/src/   headless core, shared with the coming GPUI app
   db/                 schema, migrations, repository, first-run defaults
-  sync/               fetch (conditional GET), parse, sanitize
+  sync/               fetch (conditional GET), parse, sanitize; progress as SyncEvents
   opml.rs             OPML import/export
   settings.rs         the two settings, and the bar for a third
+src-tauri/src/        Tauri shell over rss-core
+  commands.rs         the IPC surface
+  lib.rs              setup, and SyncEvent → `sync:*` webview events
   menu.rs             native menu (Settings, Import/Export OPML)
 scripts/              screenshot generation
 design/               the original design handoff — reference only

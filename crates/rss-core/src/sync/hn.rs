@@ -210,13 +210,16 @@ pub async fn fetch_comments_for_article(content_html: &str) -> Option<HnComments
 }
 
 use std::pin::Pin;
-use std::future::Future;
+
+/// A comment and its replies, keyed by timestamp for sorting; `None` if the
+/// item could not be fetched. Boxed because the fetch recurses.
+type CommentTree = Pin<Box<dyn Future<Output = Option<(u64, HnComment)>> + Send>>;
 
 fn fetch_comment_tree(
     id: u64,
     depth: usize,
     semaphore: std::sync::Arc<tokio::sync::Semaphore>,
-) -> Pin<Box<dyn Future<Output = Option<(u64, HnComment)>> + Send>> {
+) -> CommentTree {
     Box::pin(async move {
         let item = {
             let _permit = semaphore.acquire().await.expect("semaphore is open");
@@ -266,7 +269,9 @@ fn sanitize_comment_text(raw: &str) -> String {
 
     let schemes: HashSet<&str> = ["http", "https"].into_iter().collect();
     Builder::default()
-        .rm_tags(["script", "style", "iframe", "object", "embed", "form", "input", "button"])
+        .rm_tags([
+            "script", "style", "iframe", "object", "embed", "form", "input", "button",
+        ])
         .url_schemes(schemes)
         .clean(raw)
         .to_string()

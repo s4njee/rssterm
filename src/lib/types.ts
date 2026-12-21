@@ -2,7 +2,7 @@
  * Mirrors the serde models the backend sends over IPC. Rust serializes with
  * `rename_all = "camelCase"`; keep both sides in sync when either changes.
  *
- * Most of these live in `src-tauri/src/models.rs`. The exceptions are
+ * Most of these live in `crates/rss-core/src/models.rs`. The exceptions are
  * `Settings` (`settings.rs`) and `SettingsSaved` (`commands.rs`), which are
  * shaped by the command that returns them rather than by the data model.
  *
@@ -90,7 +90,7 @@ export interface UnreadSummary {
 }
 
 /**
- * User settings. Mirrors `src-tauri/src/settings.rs`.
+ * User settings. Mirrors `crates/rss-core/src/settings.rs`.
  *
  * Two knobs on purpose — see that file for the bar a third has to clear.
  */
@@ -148,9 +148,9 @@ export interface SyncErrorEvent {
 }
 
 /**
- * Names of the sync events the backend emits. Emitted from `src-tauri/src/sync`
- * and declared in the `events` module of `src-tauri/src/models.rs` — change both
- * sides together. Payloads are `SyncFeedUpdated`, `SyncFinished` and `SyncErrorEvent`;
+ * Names of the sync events the backend emits. The core sends `SyncEvent`s
+ * (`crates/rss-core/src/models.rs`); `src-tauri/src/lib.rs` emits them under the
+ * names in its `events` module — change both sides together. Payloads are `SyncFeedUpdated`, `SyncFinished` and `SyncErrorEvent`;
  * `started` carries none.
  */
 export const SYNC_EVENTS = {
@@ -215,7 +215,7 @@ export const RETENTION_CHOICES: Array<{ value: number; label: string }> = [
 
 /* ---- HN comments (on-demand) ---- */
 
-/** A single HN comment. Mirrors `HnComment` in `src-tauri/src/sync/hn.rs`. */
+/** A single HN comment. Mirrors `HnComment` in `crates/rss-core/src/sync/hn.rs`. */
 export interface HnComment {
   author: string;
   /** Sanitized HTML. */

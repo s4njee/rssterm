@@ -10,9 +10,11 @@ use tauri::menu::{AboutMetadata, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 use tauri_plugin_dialog::DialogExt;
 
-use crate::db::repo;
-use crate::error::Result;
-use crate::{opml, AppState};
+use rss_core::db::repo;
+use rss_core::error::Result;
+use rss_core::opml;
+
+use crate::AppState;
 
 /* Menu item ids. These are matched by [`handle_event`], so a change here has to
  * be mirrored there — the compiler cannot catch a typo in a string id. */
@@ -153,9 +155,9 @@ fn import<R: Runtime>(app: AppHandle<R>) {
 fn import_file<R: Runtime>(
     app: &AppHandle<R>,
     path: &std::path::Path,
-) -> Result<crate::models::ImportReport> {
+) -> Result<rss_core::models::ImportReport> {
     let xml = std::fs::read_to_string(path)
-        .map_err(|e| crate::error::AppError::Other(format!("could not read the file: {e}")))?;
+        .map_err(|e| rss_core::error::AppError::Other(format!("could not read the file: {e}")))?;
     let entries = opml::parse_opml(&xml)?;
     let state = app.state::<AppState>();
     state.db.with(|conn| opml::import_feeds(conn, &entries))

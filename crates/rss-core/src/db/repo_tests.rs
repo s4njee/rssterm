@@ -442,9 +442,11 @@ fn unread_only_hides_read_articles_and_composes_with_everything() {
 
     // "micro" is the only read article in the fixture.
     assert_eq!(unread(Filter::All, None).len(), 3);
-    assert!(!unread(Filter::All, None)
-        .iter()
-        .any(|t| t.contains("microservices")));
+    assert!(
+        !unread(Filter::All, None)
+            .iter()
+            .any(|t| t.contains("microservices"))
+    );
 
     // Composes with search...
     assert_eq!(unread(Filter::All, Some("microservices")).len(), 0);
@@ -582,9 +584,11 @@ fn prune_deletes_only_old_read_articles() {
         .unwrap();
     read_long_ago(&db, plain, 100);
     assert_eq!(db.with(|conn| repo::prune_articles(conn, 90)).unwrap(), 1);
-    assert!(!titles(&db, Filter::All, None)
-        .iter()
-        .any(|t| t.contains("Container")));
+    assert!(
+        !titles(&db, Filter::All, None)
+            .iter()
+            .any(|t| t.contains("Container"))
+    );
 }
 
 #[test]
@@ -791,9 +795,10 @@ fn deletes_and_ui_state_writes_stay_silent_for_a_missing_row() {
 
     assert!(db.with(|conn| repo::remove_feed(conn, missing)).is_ok());
     assert!(db.with(|conn| repo::delete_folder(conn, missing)).is_ok());
-    assert!(db
-        .with(|conn| repo::set_folder_collapsed(conn, missing, true))
-        .is_ok());
+    assert!(
+        db.with(|conn| repo::set_folder_collapsed(conn, missing, true))
+            .is_ok()
+    );
 }
 
 #[test]
@@ -806,6 +811,7 @@ fn a_feed_url_that_differs_only_cosmetically_is_recognised_as_a_duplicate() {
         "HTTPS://hn.example/feed",     // shouted scheme
         "https://hn.example/feed#top", // fragment, never sent to the server
         "  https://hn.example/feed  ", // stray whitespace
+        "https://hn.example:443/feed", // the scheme's default port, spelled out
     ] {
         assert!(
             db.with(|conn| repo::find_feed_by_url(conn, equivalent))
@@ -832,6 +838,7 @@ fn feeds_that_genuinely_differ_are_still_distinct() {
         "http://hn.example/feed",             // a different scheme may be a different server
         "https://www.hn.example/feed",        // www is not folded away
         "https://other.example/feed",
+        "https://hn.example:8443/feed", // another port is another server
     ] {
         assert!(
             db.with(|conn| repo::find_feed_by_url(conn, distinct))

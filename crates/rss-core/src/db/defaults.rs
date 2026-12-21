@@ -4,7 +4,7 @@
 //! publishers' actual content. A marker is written in the same transaction so
 //! defaults are offered exactly once and a feed the user removes stays removed.
 
-use rusqlite::{params_from_iter, Connection};
+use rusqlite::{Connection, params_from_iter};
 
 use crate::db::repo;
 use crate::error::Result;
@@ -132,9 +132,11 @@ mod tests {
 
         let feeds = db.with(repo::list_feeds).unwrap();
         assert_eq!(feeds.len(), DEFAULT_FEEDS.len());
-        assert!(feeds
-            .iter()
-            .all(|feed| !feed.feed_url.contains("example.com")));
+        assert!(
+            feeds
+                .iter()
+                .all(|feed| !feed.feed_url.contains("example.com"))
+        );
     }
 
     #[test]
@@ -192,8 +194,10 @@ mod tests {
 
         let feeds = db.with(repo::list_feeds).unwrap();
         assert_eq!(feeds.len(), DEFAULT_FEEDS.len() + 1);
-        assert!(feeds
-            .iter()
-            .any(|feed| feed.feed_url == "https://mine.example/feed"));
+        assert!(
+            feeds
+                .iter()
+                .any(|feed| feed.feed_url == "https://mine.example/feed")
+        );
     }
 }
