@@ -1,0 +1,30 @@
+[package]
+name = "rss-ui"
+description = "rssterm's GPUI views and the model behind them (plan-gpui.md §4)"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+publish = false
+
+[dependencies]
+rss-core.workspace = true
+anyhow.workspace = true
+async-channel.workspace = true
+blackbird.workspace = true
+dirs.workspace = true
+gpui.workspace = true
+mkit = { workspace = true, features = ["tooltip", "key-hint"] }
+rusqlite.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+dbg_macro = "warn"
+todo = "warn"

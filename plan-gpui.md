@@ -313,7 +313,7 @@ What the spikes added to G2/G3:
 
 - **Where rss-core lives:** `crates/rss-core`, in this repo for now. The repo root is a Cargo
   workspace holding rss-core and `src-tauri`; the Tauri app depends on rss-core by path. §11's
-  monorepo question is still open, and rss-core can move into xcalibur with its history at G2.
+  monorepo question was settled at G2: standalone.
 - **What moved:** db, sync, opml, settings, models and error (with hn), now edition 2024.
 - **Sync events:** sync reports `rss_core::models::SyncEvent` on an `async_channel`.
   `sync::run_scheduler` is a plain future the shell spawns.
@@ -324,6 +324,47 @@ What the spikes added to G2/G3:
 - **The app:** the debug `.app` builds and syncs the 8 starter feeds into the UI.
 - **Fixed along the way:** `repo::feed_url_key` left out the port, so the same path on two ports
   of one host counted as one subscription. It now keeps any port that isn't the scheme's default.
+
+**G2 status (20 Dec 2026): done**, on the rssterm branch `gpui-g2`.
+
+- **Where it lives:** standalone, in this repo (§11 decision 1). The workspace adds
+  `crates/rss-ui` (views and `AppModel`) and `crates/rssterm-gpui` (the binary). The binary takes
+  the name `rssterm` at G6, when the Tauri package gives it up. The root `Cargo.toml` pins
+  gpui-pre 0.3.5, mkit and blackbird (xcalibur `main`, 949bea8) by git, and applies xcalibur's
+  `gpui-pre-linux` patch the same way. `rust-toolchain.toml` moves the whole workspace to 1.100.1.
+- **The background tint:** `Palette::with_tint` is still only on xcalibur's `rssterm-g0` branch,
+  so `rss-ui/src/theme.rs` carries a copy of its maths. A test checks it against the mockup's
+  colours. Delete the copy when the blackbird pin moves past it.
+- **What works:**
+  - the window: Mac frame, with blackbird's csd on Linux;
+  - the sidebar: Views, folders that collapse, feeds with badges, error dots and unread counts,
+    and the Sync section with its bar;
+  - the toolbar: up, breadcrumbs, Refresh, and an "unread only" chip;
+  - the article table, drawn with `uniform_list`;
+  - a reader header (path, title, meta);
+  - the status bar: mode chip, path, `n of N · unread · synced`, key hints;
+  - the keys `j k ↓ ↑ gg G home end u r ⌘R F5 m s d o ⌘↑ ⌘⇧S ⌘Q`;
+  - live sync: start-up sync after 5 minutes, the scheduler, `r`.
+  - Opening an article reads it, as in the Tauri app. The model shares the Tauri app's `ui_state`
+    keys, so either app reopens where the other left off.
+- **Ordering:** the model sends all its database work through one queue. A write and the read
+  after it (star, then show Starred) can't pass each other; a test caught that race.
+- **Acceptance:**
+  - **10,000 articles:** `headless perf` moves with `j` through 600 rows at a median frame of
+    1.7 ms and a worst of 3.1 ms (the 144 Hz budget is 6.9 ms). `G`/`gg` frames take 1.7 ms. The
+    whole list reloads in 9 ms.
+  - **Counts:** both apps count with the same rss-core SQL. The model tests hold every optimistic
+    count against the database after each change.
+  - **A real run:** against a copy of the G1 database, the app synced all 8 feeds at launch with
+    no errors.
+  - **Tests:** 13 in rss-ui (theme, format, assets, and 8 against an in-memory database through
+    the model and a real window's keys), stable over 50 scheduling seeds.
+- **Left for later:**
+  - the toolbar's history, segmented control and search field (G3, G4);
+  - resizing the list (G5);
+  - the full reader (G3).
+  - The sidebar's Unread view is the All filter with `u` on, since rss-core has no Unread
+    filter.
 
 ---
 
@@ -354,10 +395,10 @@ What the spikes added to G2/G3:
 
 ## 11. Decisions needed
 
-1. **Monorepo or standalone** (§3). Recommendation: monorepo.
-2. **Terminal flavour.** The mockup keeps mono for data, mode chip and key hints but sets prose and
-   titles in Inter to match xxplorer. Alternative: all-mono reader (`font_mono` everywhere), closer
-   to today's look.
+1. **Monorepo or standalone** (§3). **Decided 20 Dec 2026: standalone.** rssterm stays in its
+   own repo and pins blackbird, mkit and gpui by git (G2 status, §8).
+2. **Terminal flavour.** **Decided 20 Dec 2026: as the mockup.** Inter for prose and titles, as
+   in xxplorer. OpenMono for data, the mode chip and the key hints.
 
 Decided 17 Dec 2026: the accent is xxplorer's Red preset with a red-tinted selected row, and the
 background is xxplorer's Red tint (§6.1).

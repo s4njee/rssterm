@@ -1,0 +1,29 @@
+[package]
+name = "rssterm-gpui"
+description = "rssterm on GPUI. Becomes the rssterm binary when the Tauri app goes (plan-gpui.md G6)."
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+publish = false
+
+[dependencies]
+rss-ui.workspace = true
+anyhow.workspace = true
+gpui.workspace = true
+
+# The shaders compile when the app starts: no Metal toolchain needed to build (G0 README).
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui_platform = { workspace = true, features = ["font-kit", "runtime_shaders"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gpui_platform = { workspace = true, features = ["wayland", "x11"] }
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+rss-core.workspace = true
+# Saves the headless example's screenshots (the version gpui captures with).
+image = { version = "0.25.9", default-features = false, features = ["png"] }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+gpui_platform = { workspace = true, features = ["font-kit", "runtime_shaders", "test-support"] }

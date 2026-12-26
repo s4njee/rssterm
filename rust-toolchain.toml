@@ -1,0 +1,4 @@
+# blackbird and the pinned gpui need Rust 1.100 (xcalibur's own toolchain).
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]

@@ -1,8 +1,8 @@
-# The Rust half of rssterm: the headless core and the Tauri shell on top of it.
-# rssterm/plan-gpui.md G1 moved the core out of src-tauri so the GPUI app can share it.
+# The Rust half of rssterm: the headless core, the GPUI app (rss-ui and its binary) and, until
+# the cutover (plan-gpui.md G6), the Tauri shell.
 [workspace]
 resolver = "3"
-members = ["crates/rss-core", "src-tauri"]
+members = ["crates/rss-core", "crates/rss-ui", "crates/rssterm-gpui", "src-tauri"]
 
 [workspace.dependencies]
 ammonia = "4.1.3"
@@ -18,6 +18,26 @@ sha2 = "0.11.0"
 thiserror = "2.0.18"
 tokio = { version = "1.53.0", features = ["rt-multi-thread", "macros", "sync", "time"] }
 url = "2.5.8"
+dirs = "6"
+anyhow = "1.0.105"
+
+# The GUI stack, pinned as xcalibur pins it (plan-gpui.md §3, "stay standalone"): bump these
+# together with BLACKBIRD_REV whenever xcalibur moves its own pins.
+gpui = { package = "gpui-pre", version = "=0.3.5" }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.5" }
+mkit = { git = "https://github.com/s4njee/mkit", rev = "7843ec5964d357328c94771c454a4423a7ebf85f", default-features = false }
+# xcalibur main, 2026-12-20 (949bea8).
+blackbird = { git = "https://github.com/s4njee/xcaliburv2", rev = "949bea8d93b01f09fc0216da4083c6613f10fd37" }
+rss-core = { path = "crates/rss-core" }
+rss-ui = { path = "crates/rss-ui" }
+
+# xxplorer's Wayland drag-and-drop patches to gpui, as xcalibur applies them. Linux only.
+[patch.crates-io]
+gpui-pre-linux = { git = "https://github.com/s4njee/xcaliburv2", rev = "949bea8d93b01f09fc0216da4083c6613f10fd37" }
+
+# GPUI at opt-level 0 can't keep up with a window; our own crates stay quick to rebuild.
+[profile.dev.package."*"]
+opt-level = 2
 
 [profile.release]
 codegen-units = 1
