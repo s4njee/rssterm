@@ -3,6 +3,7 @@
 //! - `headless seed DIR N`: a synthetic database of N articles in DIR (24 feeds, 4 folders).
 //! - `headless shot DIR OUT.png [ROW]`: the window at 1420 × 900 over DIR's database, with
 //!   row ROW open.
+//! - `headless demo-shot OUT.png [WIDTH] [THEME]`: the in-memory demo library.
 //! - `headless perf DIR`: frame times while moving through the whole list with `j`, and
 //!   jumping with `G` / `gg`.
 //!
@@ -28,6 +29,7 @@ mod mac {
     use gpui::{AnyWindowHandle, AppContext as _, Entity, VisualTestAppContext, size};
     use rss_core::db::{Db, repo};
     use rss_ui::model::AppModel;
+    use rss_ui::theme::Appearance;
     use rss_ui::workspace::{self, Workspace};
 
     pub fn main() -> anyhow::Result<()> {
@@ -40,8 +42,21 @@ mod mac {
                 &PathBuf::from(arg(2).context("output png")?),
                 arg(3).map(str::parse).transpose()?,
             ),
+            (Some("demo-shot"), Some(out)) => {
+                let width = arg(2).map(str::parse).transpose()?.unwrap_or(1420.);
+                let appearance = arg(3)
+                    .map(|token| {
+                        Appearance::with_theme(token)
+                            .with_context(|| format!("unknown theme {token}"))
+                    })
+                    .transpose()?;
+                let h = Headless::with_db(rss_ui::demo::database()?, width, appearance)?;
+                capture(h, Path::new(out), Some(0))
+            }
             (Some("perf"), Some(dir)) => perf(Path::new(dir)),
-            _ => bail!("usage: headless seed DIR [N] | shot DIR OUT.png [ROW] | perf DIR"),
+            _ => bail!(
+                "usage: headless seed DIR [N] | shot DIR OUT.png [ROW] | demo-shot OUT.png [WIDTH] [THEME] | perf DIR"
+            ),
         }
     }
 
@@ -124,17 +139,29 @@ mod mac {
 
     impl Headless {
         fn open(dir: &Path) -> anyhow::Result<Self> {
-            let db = Arc::new(Db::open(&dir.join("rssterm.db"))?);
+            Self::with_db(Arc::new(Db::open(&dir.join("rssterm.db"))?), 1420., None)
+        }
+
+        fn with_db(
+            db: Arc<Db>,
+            width: f32,
+            appearance: Option<Appearance>,
+        ) -> anyhow::Result<Self> {
             let mut cx = VisualTestAppContext::with_asset_source(
                 gpui_platform::current_platform(false),
                 Arc::new(rss_ui::assets::Assets),
             );
-            cx.update(rss_ui::init);
+            cx.update(|cx| {
+                rss_ui::init(cx);
+                if let Some(appearance) = appearance {
+                    appearance.apply(cx.window_appearance(), cx);
+                }
+            });
             workspace::draw_stand_ins(true);
             let model = cx.update(|cx| cx.new(|cx| AppModel::new(db, None, None, cx)));
             let model_for_view = model.clone();
             let window = cx
-                .open_offscreen_window(size(gpui::px(1420.), gpui::px(900.)), |window, cx| {
+                .open_offscreen_window(size(gpui::px(width), gpui::px(900.)), |window, cx| {
                     cx.new(|cx| Workspace::new(model_for_view, window, cx))
                 })?;
             let mut this = Self {
@@ -170,10 +197,25 @@ mod mac {
             let model = self.model.clone();
             self.cx.update(|cx| model.read(cx).rows.len())
         }
+
+        fn wait_for_rows(&mut self, wanted: usize) -> anyhow::Result<()> {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while Instant::now() < deadline {
+                self.cx.run_until_parked();
+                if self.rows() == wanted {
+                    return Ok(());
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            bail!("expected {wanted} article rows, found {}", self.rows());
+        }
     }
 
     fn shot(dir: &Path, out: &Path, row: Option<usize>) -> anyhow::Result<()> {
-        let mut h = Headless::open(dir)?;
+        capture(Headless::open(dir)?, out, row)
+    }
+
+    fn capture(mut h: Headless, out: &Path, row: Option<usize>) -> anyhow::Result<()> {
         if let Some(row) = row {
             let model = h.model.clone();
             h.cx.update(|cx| model.update(cx, |m, cx| m.select(row, cx)));
@@ -197,6 +239,7 @@ mod mac {
     fn perf(dir: &Path) -> anyhow::Result<()> {
         let mut h = Headless::open(dir)?;
         let rows = h.rows();
+        anyhow::ensure!(rows > 0, "the benchmark needs at least one article");
         println!("{rows} articles");
         let model = h.model.clone();
         let mut times = Vec::new();
@@ -216,16 +259,15 @@ mod mac {
             times.push(h.frame());
         }
         report("G and gg, alternating", &mut times);
+        h.cx.update(|cx| {
+            model.update(cx, |m, cx| {
+                m.set_search(format!("rssterm benchmark marker {}", repo::now()), cx)
+            });
+        });
+        h.wait_for_rows(0)?;
         let start = Instant::now();
-        h.cx.update(|cx| model.update(cx, |m, cx| m.reload_list(cx)));
-        while start.elapsed() < Duration::from_secs(5) {
-            h.cx.run_until_parked();
-            std::thread::sleep(Duration::from_millis(1));
-            h.cx.run_until_parked();
-            if h.cx.update(|cx| model.read(cx).rows.len()) == rows {
-                break;
-            }
-        }
+        h.cx.update(|cx| model.update(cx, |m, cx| m.set_search(String::new(), cx)));
+        h.wait_for_rows(rows)?;
         println!(
             "reload of the whole list (background, then applied): {:?}",
             start.elapsed()

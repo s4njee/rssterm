@@ -583,7 +583,17 @@ fn prune_deletes_only_old_read_articles() {
         })
         .unwrap();
     read_long_ago(&db, plain, 100);
+    assert_eq!(
+        db.with(|conn| repo::count_prunable_articles(conn, 90))
+            .unwrap(),
+        1
+    );
     assert_eq!(db.with(|conn| repo::prune_articles(conn, 90)).unwrap(), 1);
+    assert_eq!(
+        db.with(|conn| repo::count_prunable_articles(conn, 90))
+            .unwrap(),
+        0
+    );
     assert!(
         !titles(&db, Filter::All, None)
             .iter()
@@ -861,6 +871,78 @@ fn ui_state_round_trips_and_overwrites() {
             repo::get_ui_state(conn, "filter")?.as_deref(),
             Some("starred")
         );
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn full_text_opt_in_preserves_the_original_and_forgets_changed_links() {
+    let db = fixture();
+    db.with(|conn| {
+        let id = 1;
+        let original = repo::get_article(conn, id)?;
+        let feed_id = original.feed_id;
+        assert!(!repo::get_feed(conn, feed_id)?.fetch_full_content);
+        assert!(repo::claim_extraction_candidates(conn, feed_id, 4)?.is_empty());
+
+        repo::set_fetch_full_content(conn, feed_id, true)?;
+        let candidates = repo::claim_extraction_candidates(conn, feed_id, 4)?;
+        let candidate = candidates.iter().find(|a| a.id == id).unwrap();
+        assert!(repo::claim_extraction_candidates(conn, feed_id, 4)?.is_empty());
+        repo::store_extracted_html(conn, feed_id, candidate, "<p>Full article</p>")?;
+        let article = repo::get_article(conn, id)?;
+        assert_eq!(article.body_html(), Some("<p>Full article</p>"));
+        assert_eq!(article.content_html, original.content_html);
+
+        repo::set_fetch_full_content(conn, feed_id, false)?;
+        assert_eq!(
+            repo::get_article(conn, id)?.body_html(),
+            original.body_html()
+        );
+        repo::set_fetch_full_content(conn, feed_id, true)?;
+        assert_eq!(
+            repo::get_article(conn, id)?.body_html(),
+            Some("<p>Full article</p>")
+        );
+
+        repo::upsert_article(
+            conn,
+            feed_id,
+            &IncomingArticle {
+                guid: "rust-sync".into(),
+                title: article.title,
+                url: Some("https://example.com/new".into()),
+                author: article.author,
+                published_at: article.published_at,
+                content_html: article.content_html,
+                summary: article.summary,
+            },
+        )?;
+        repo::store_extracted_html(conn, feed_id, candidate, "<p>Stale article</p>")?;
+        assert!(repo::get_article(conn, id)?.extracted_html.is_none());
+        assert_eq!(
+            repo::claim_extraction_candidates(conn, feed_id, 4)?[0].id,
+            id
+        );
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn undo_scope_read_restores_only_unchanged_rows_marked_by_that_operation() {
+    let db = fixture();
+    db.with(|conn| {
+        let feed_id = repo::get_article(conn, 1)?.feed_id;
+        let marked = repo::mark_filter_read_with_undo(conn, Filter::Feed { id: feed_id })?;
+        assert_eq!(marked.count(), 1);
+        assert!(repo::get_article(conn, 1)?.is_read);
+        assert_eq!(marked.undo(conn)?, 1);
+        assert!(!repo::get_article(conn, 1)?.is_read);
+        assert!(repo::get_article(conn, 2)?.is_read);
+        assert!(!repo::get_article(conn, 3)?.is_read);
+        assert_eq!(marked.undo(conn)?, 0);
         Ok(())
     })
     .unwrap();

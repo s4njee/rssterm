@@ -7,7 +7,7 @@ node_modules
 vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
 
-# Rust (one workspace: crates/rss-core and src-tauri share /target)
 /target
+/dist-macos
 /src-tauri/target
 /src-tauri/gen/schemas

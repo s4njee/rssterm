@@ -4,6 +4,7 @@
 use blackbird::theme::Palette;
 use blackbird::{Accent, Scheme};
 use gpui::{Hsla, Rgba};
+use serde::{Deserialize, Serialize};
 
 /// xxplorer's "Red" accent preset (`settings_pane.rs` `PRESETS`).
 pub const RED: [u8; 3] = [0xe5, 0x48, 0x4d];
@@ -16,6 +17,121 @@ pub fn palette() -> Palette {
         Palette::new(Scheme::MkitDark, Accent::Red).with_accent(RED),
         Some(TINT_HUE),
     )
+}
+
+const APPEARANCE_KEY: &str = "gpuiAppearance";
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Background {
+    Theme,
+    Neutral,
+    #[default]
+    Red,
+    Blue,
+    Violet,
+    Green,
+    Teal,
+    Brown,
+}
+
+impl Background {
+    pub const OPTIONS: [(Self, &'static str); 8] = [
+        (Self::Theme, "Theme’s own"),
+        (Self::Neutral, "Neutral"),
+        (Self::Red, "Red"),
+        (Self::Blue, "Blue"),
+        (Self::Violet, "Violet"),
+        (Self::Green, "Green"),
+        (Self::Teal, "Teal"),
+        (Self::Brown, "Brown"),
+    ];
+
+    fn apply(self, palette: Palette) -> Palette {
+        let hue = match self {
+            Self::Theme => return palette,
+            Self::Neutral => None,
+            Self::Red => Some(TINT_HUE),
+            Self::Blue => Some(220.),
+            Self::Violet => Some(270.),
+            Self::Green => Some(130.),
+            Self::Teal => Some(175.),
+            Self::Brown => Some(30.),
+        };
+        with_tint(palette, hue)
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+struct StoredAppearance(String, [u8; 3], i64, #[serde(default)] Background);
+
+#[derive(Clone, Copy)]
+pub struct Appearance {
+    pub choice: blackbird::theme::Choice,
+    pub accent: [u8; 3],
+    pub scale: i64,
+    pub background: Background,
+}
+
+impl gpui::Global for Appearance {}
+
+impl Default for Appearance {
+    fn default() -> Self {
+        Self {
+            choice: blackbird::theme::Choice::Dark,
+            accent: RED,
+            scale: 100,
+            background: Background::default(),
+        }
+    }
+}
+
+impl Appearance {
+    pub fn with_theme(token: &str) -> Option<Self> {
+        Some(Self {
+            choice: blackbird::theme::Choice::from_token(token)?,
+            ..Self::default()
+        })
+    }
+
+    pub fn load(conn: &rusqlite::Connection) -> rss_core::error::Result<Self> {
+        let defaults = Self::default();
+        Ok(rss_core::db::repo::get_ui_state(conn, APPEARANCE_KEY)?
+            .and_then(|raw| serde_json::from_str::<StoredAppearance>(&raw).ok())
+            .map_or(
+                defaults,
+                |StoredAppearance(choice, accent, scale, background)| Self {
+                    choice: blackbird::theme::Choice::from_token(&choice)
+                        .unwrap_or(defaults.choice),
+                    accent,
+                    scale: scale.clamp(80, 160),
+                    background,
+                },
+            ))
+    }
+
+    pub fn save(self, conn: &rusqlite::Connection) -> rss_core::error::Result<()> {
+        let data = serde_json::to_string(&StoredAppearance(
+            self.choice.token().into(),
+            self.accent,
+            self.scale,
+            self.background,
+        ))
+        .map_err(|error| rss_core::error::AppError::Other(error.to_string()))?;
+        rss_core::db::repo::set_ui_state(conn, APPEARANCE_KEY, &data)
+    }
+
+    pub fn apply(self, desktop: gpui::WindowAppearance, cx: &mut gpui::App) {
+        let scheme = self.choice.scheme(desktop);
+        let mut palette = Palette::new(scheme, Accent::Red);
+        if scheme != Scheme::HighContrast {
+            palette = palette.with_accent(self.accent);
+        }
+        blackbird::scale::set(self.scale as f32 / 100.);
+        blackbird::theme::apply(self.background.apply(palette), cx);
+        cx.set_global(self);
+        cx.refresh_windows();
+    }
 }
 
 /// The selected row while the list has the keyboard: the accent at 14 % rather than 10 %.
@@ -131,5 +247,33 @@ mod tests {
     fn light_themes_ignore_the_tint() {
         let light = Palette::new(Scheme::MkitLight, Accent::Red);
         assert_eq!(with_tint(light, Some(TINT_HUE)), light);
+    }
+
+    #[test]
+    fn restores_appearance_saved_before_background_choices() {
+        let db = rss_core::db::Db::open_in_memory().unwrap();
+        db.with(|conn| {
+            rss_core::db::repo::set_ui_state(
+                conn,
+                APPEARANCE_KEY,
+                r#"["macos-dark",[1,2,3],125]"#,
+            )?;
+            let restored = Appearance::load(conn)?;
+            assert_eq!(restored.choice, blackbird::theme::Choice::MacDark);
+            assert_eq!(restored.accent, [1, 2, 3]);
+            assert_eq!(restored.scale, 125);
+            assert_eq!(restored.background, Background::Red);
+
+            Appearance {
+                background: Background::Violet,
+                ..restored
+            }
+            .save(conn)?;
+            let restored = Appearance::load(conn)?;
+            assert_eq!(restored.accent, [1, 2, 3]);
+            assert_eq!(restored.background, Background::Violet);
+            Ok(())
+        })
+        .unwrap();
     }
 }

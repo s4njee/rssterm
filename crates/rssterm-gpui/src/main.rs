@@ -1,11 +1,22 @@
-//! rssterm on GPUI (plan-gpui.md). Until the cutover (G6) this sits beside the Tauri app and
-//! reads the same database.
+//! The native rssterm application.
 
 fn main() {
+    let demo = match std::env::args().skip(1).collect::<Vec<_>>().as_slice() {
+        [] => false,
+        [flag] if flag == "--demo" => true,
+        [flag] if matches!(flag.as_str(), "-h" | "--help") => {
+            println!("Usage: rssterm [--demo]");
+            return;
+        }
+        _ => {
+            eprintln!("Usage: rssterm [--demo]");
+            std::process::exit(2);
+        }
+    };
     gpui_platform::application()
         .with_assets(rss_ui::assets::Assets)
-        .run(|cx| {
-            if let Err(error) = rss_ui::run(cx) {
+        .run(move |cx| {
+            if let Err(error) = rss_ui::run(demo, cx) {
                 eprintln!("rssterm: {error:#}");
                 cx.quit();
             }

@@ -43,6 +43,7 @@ pub struct Feed {
     pub last_error: Option<String>,
     pub sort_order: i64,
     pub unread_count: i64,
+    pub fetch_full_content: bool,
 }
 
 /// A row in the list pane. Deliberately excludes the article body — the list
@@ -76,9 +77,26 @@ pub struct ArticleFull {
     /// Sanitized at ingest, so the frontend can render it directly.
     pub content_html: Option<String>,
     pub summary: Option<String>,
+    /// Sanitized article-page content, available while the feed opts in.
+    pub extracted_html: Option<String>,
     pub is_read: bool,
     pub is_starred: bool,
     pub is_saved: bool,
+}
+
+impl ArticleFull {
+    pub fn web_url(&self) -> Option<&str> {
+        self.url.as_deref().filter(|href| {
+            url::Url::parse(href).is_ok_and(|url| matches!(url.scheme(), "http" | "https"))
+        })
+    }
+
+    pub fn body_html(&self) -> Option<&str> {
+        self.extracted_html
+            .as_deref()
+            .or(self.content_html.as_deref().filter(|body| !body.is_empty()))
+            .or(self.summary.as_deref())
+    }
 }
 
 /// Counts for the top bar filters and status bar. Always computed in SQL.
@@ -109,8 +127,7 @@ pub struct ImportReport {
 /// Progress of a sync, sent on the channel given to [`crate::sync`].
 ///
 /// One run is `Started`, then a `FeedUpdated` or `Error` per feed as each
-/// finishes, then `Finished`. The Tauri shell forwards these as its `sync:*`
-/// events; the GPUI app will drain them on its foreground executor.
+/// finishes, then `Finished`. The GPUI app drains the channel on its foreground executor.
 #[derive(Debug, Clone)]
 pub enum SyncEvent {
     Started,

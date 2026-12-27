@@ -313,6 +313,7 @@ mod tests {
                 last_error: None,
                 sort_order: 0,
                 unread_count: 0,
+                fetch_full_content: false,
             },
             Feed {
                 id: 2,
@@ -324,6 +325,7 @@ mod tests {
                 last_error: None,
                 sort_order: 1,
                 unread_count: 0,
+                fetch_full_content: false,
             },
         ];
 

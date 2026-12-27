@@ -1,6 +1,7 @@
 # rssterm — move from Tauri + Svelte to GPUI (xxplorer's Dark theme)
 
-Status: proposal, 17 Dec 2026. Mockup: [`design/rssterm-dark.html`](design/rssterm-dark.html).
+Status: active. GPUI is rssterm's maintained app. Tauri is deprecated. Mockup:
+[`design/rssterm-dark.html`](design/rssterm-dark.html).
 
 `plan.md` stays as the record of the Tauri build. This file is the plan for replacing the Svelte
 webview with a native GPUI front end that looks and behaves like a sibling of **xxplorer**
@@ -368,6 +369,57 @@ What the spikes added to G2/G3:
 
 ---
 
+**G3–G5 implementation.** The native reader port uses the G0 HTML parser and selection
+prototype. The app includes lazy images with bounded AVIF decoding, Hacker News replies, search,
+feed discovery and management, settings, OPML, and responsive panes, with the data path shared
+with Tauri v1. Settings includes appearance presets, a custom accent and background tints,
+a keyboard reference, sync interval, and a preview of the number of articles eligible for
+pruning. The backlog's full-text toggle and optional Dock badge are available in GPUI.
+The `g f` picker reaches views, folders and feeds. `F10` opens the app menu, and
+`g m` opens the current scope's menu. Escape returns from the narrow reader to the list,
+and Enter toggles a focused Hacker News reply group.
+
+**G6 source cutover.** GPUI builds as `rssterm` and is the target for CI, packaging, and
+documentation. The Tauri shell and its Node toolchain were removed from the checkout.
+The app bundle script and notarizing release workflow are in place. The release still
+requires a week of routine use before tagging and a signed, notarized artifact.
+
+Native verification passed 126 tests and strict Clippy on macOS and on Linux. An isolated
+KWin session on freya synced all eight starter
+feeds and cached 175 articles. The native converter produced reader blocks for all 50 samples
+from that database. A follow-up native capture rendered ten articles each from Hacker News,
+GitHub Blog, Rust Blog, Mozilla Hacks and Cloudflare Blog. All 50 showed visible body
+content. Opt-in extraction cached three Hacker News article pages while the GitHub
+Blog articles kept their feed bodies. The optimized macOS build was packaged locally as an
+ad-hoc signed ZIP, and its app passed signature verification after extraction. The Linux
+app also produced the narrow-window view and all eight
+appearance captures in [the screenshot set](docs/screenshots/gpui/themes). The app reopened
+with its saved narrow window size in the isolated Wayland session.
+
+The cutover build opened a database created from the archived Tauri schema in an isolated
+Wayland session. Migration from v3 to v4 preserved its folder, subscription, article body,
+read, starred and saved flags, and preferences. The macOS offscreen reader also rendered
+the migrated fixture.
+
+In an isolated Linux X11 session, `g f` selected a subscription and `g m` opened its
+feed menu. Selecting **Mark feed read** cleared that feed while six articles in other
+feeds remained unread. A keyboard-only Add Feed run discovered the RSS alternate on a
+local fixture page, confirmed the preview with Enter, cached the first article, and
+switched the view to the new feed.
+
+The optimized macOS cutover benchmark measured 4.39 ms median and 27.68 ms at the 99th
+percentile across 600 navigation frames with 10,000 seeded articles. The debug run
+measured 4.93 ms median and 34.12 ms at the 99th percentile. The optimized list reload
+took 19.05 ms after clearing a search that hid every row. The revised benchmark waits
+for the rows before stopping the timer. These runs shared the machine with other work.
+
+Cargo resolves `serde_json` 1.0.157 through a local manifest patch for
+`mkit-core`. Remove the patch when the upstream pin accepts the fixed release.
+[serde_json advisories](https://crates.io/crates/serde_json/security)
+
+The dependency check reports a maintenance advisory for `chrono`, which GPUI also uses.
+[RustSec advisory](https://rustsec.org/advisories/RUSTSEC-2026-0543.html)
+
 ## 9. Testing and CI
 
 - rss-core: all current repo tests move as is; add `SyncEvent` channel tests.
@@ -405,5 +457,5 @@ background is xxplorer's Red tint (§6.1).
 
 ## 12. Later (not in this plan)
 
-Feed favicons, per-feed colour labels, full-text fetch of truncated feeds, a command palette
+Feed favicons, per-feed colour labels, a command palette
 (`⌘K`, mkit `command-palette`), split reader for comparing articles.

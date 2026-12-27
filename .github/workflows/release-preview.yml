@@ -1,0 +1,67 @@
+name: GPUI preview packages
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  package:
+    name: Package ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libssl-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev \
+            libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev libglib2.0-dev
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: preview-release
+      - run: cargo build --locked --release -p rssterm
+      - name: Assemble and verify the macOS ZIP
+        if: runner.os == 'macOS'
+        run: |
+          scripts/bundle-macos.sh target/release/rssterm dist-macos
+          app=dist-macos/rssterm.app
+          archive="rssterm-macos-$(uname -m).zip"
+          codesign --force --sign - "$app"
+          ditto -c -k --keepParent "$app" "$archive"
+          verify_dir=$(mktemp -d)
+          ditto -x -k "$archive" "$verify_dir"
+          codesign --verify --strict "$verify_dir/rssterm.app"
+          "$verify_dir/rssterm.app/Contents/MacOS/rssterm" --help
+      - name: Assemble and verify the Linux tarball
+        if: runner.os == 'Linux'
+        run: |
+          archive="rssterm-linux-$(uname -m).tar.gz"
+          package_dir=$(mktemp -d)
+          install -Dm755 target/release/rssterm "$package_dir/rssterm/rssterm"
+          install -Dm644 README.md "$package_dir/rssterm/README.md"
+          install -Dm644 vendor/mkit-core/LICENSE "$package_dir/rssterm/mkit-LICENSE"
+          install -Dm644 vendor/mkit-core/NOTICE "$package_dir/rssterm/mkit-NOTICE"
+          tar -czf "$archive" -C "$package_dir" rssterm
+          verify_dir=$(mktemp -d)
+          tar -xzf "$archive" -C "$verify_dir"
+          "$verify_dir/rssterm/rssterm" --help
+      - uses: actions/upload-artifact@v6
+        with:
+          name: preview-${{ runner.os }}-${{ runner.arch }}
+          path: |
+            rssterm-macos-*.zip
+            rssterm-linux-*.tar.gz
+          if-no-files-found: error

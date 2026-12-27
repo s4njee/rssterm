@@ -1,9 +1,8 @@
-//! `AppModel`: everything the window shows, over rss-core (plan-gpui.md §4). The Svelte
-//! store's job: folders, feeds and counts, the filter, the list and its selection, and sync
-//! status. Views observe it; database work runs on GPUI's background executor.
+//! `AppModel` holds folders, feeds and counts, the filter, the list and its selection, and
+//! sync status. Views observe it while database work runs on GPUI's background executor.
 //!
-//! Like the Tauri app, opening an article is what reads it, and toggles are optimistic: the
-//! model changes at once and the write follows; a failed write reloads from the database.
+//! Opening an article marks it read. Toggles update the model immediately, then write to
+//! the database. A failed write reloads the stored state.
 
 use std::sync::Arc;
 
@@ -22,12 +21,12 @@ use crate::runtime::Syncer;
 /// A piece of database work for the model's queue.
 type Job = Box<dyn FnOnce(&Db) + Send>;
 
-/// The `ui_state` keys, shared with the Tauri app so both reopen where you left off.
+/// The `ui_state` keys are compatible with databases from the Tauri app.
 const KEY_FILTER: &str = "activeFilter";
 const KEY_SELECTED: &str = "selectedArticleId";
 const KEY_UNREAD_ONLY: &str = "unreadOnly";
 
-/// Launching syncs only if the last sync is at least this old (seconds), as the Tauri app.
+/// Minimum time since the last sync before launch triggers a new one, in seconds.
 const STARTUP_SYNC_AFTER: i64 = 5 * 60;
 /// Sync reports each feed as it lands; the list reloads at most this often while they do.
 const RELOAD_EVERY: std::time::Duration = std::time::Duration::from_millis(250);
@@ -62,6 +61,9 @@ pub struct AppModel {
     pub filter: Filter,
     /// The `u` toggle: hide read articles (the selected one stays).
     pub unread_only: bool,
+    pub search: String,
+    back: Vec<(Filter, bool)>,
+    forward: Vec<(Filter, bool)>,
     /// The whole match of the current filter, newest first. The list draws only what shows.
     pub rows: Vec<ArticleListItem>,
     pub selected: Option<usize>,
@@ -70,6 +72,10 @@ pub struct AppModel {
     pub article: Option<ArticleFull>,
 
     pub sync: SyncStatus,
+    pub settings: settings::Settings,
+    pub message: Option<String>,
+    undo_read: Option<repo::MarkedRead>,
+    _message_timeout: Option<Task<()>>,
     /// The last thing that went wrong, for the status bar.
     pub error: Option<String>,
     /// Whether the first load has finished.
@@ -85,6 +91,10 @@ pub struct AppModel {
 impl EventEmitter<SelectionMoved> for AppModel {}
 
 impl AppModel {
+    pub(crate) fn syncer(&self) -> Option<Arc<Syncer>> {
+        self.syncer.clone()
+    }
+
     /// A model over `db`, loading in the background. `syncer` is `None` in tests; `events`
     /// are the sync engine's reports.
     pub fn new(
@@ -127,11 +137,18 @@ impl AppModel {
             summary: UnreadSummary::default(),
             filter: Filter::All,
             unread_only: false,
+            search: String::new(),
+            back: Vec::new(),
+            forward: Vec::new(),
             rows: Vec::new(),
             selected: None,
             selected_id: None,
             article: None,
             sync: SyncStatus::default(),
+            settings: settings::Settings::default(),
+            message: None,
+            undo_read: None,
+            _message_timeout: None,
             error: None,
             loaded: false,
             list_generation: 0,
@@ -145,7 +162,7 @@ impl AppModel {
     }
 
     /// Runs `f` on the queue; the result arrives when every job queued before it has run.
-    fn db<T, F>(&self, f: F) -> impl Future<Output = Result<T>> + use<T, F>
+    pub(crate) fn db<T, F>(&self, f: F) -> impl Future<Output = Result<T>> + use<T, F>
     where
         T: Send + 'static,
         F: FnOnce(&rusqlite::Connection) -> Result<T> + Send + 'static,
@@ -173,20 +190,17 @@ impl AppModel {
             let selected =
                 repo::get_ui_state(conn, KEY_SELECTED)?.and_then(|id| id.parse::<i64>().ok());
             let unread_only = repo::get_ui_state(conn, KEY_UNREAD_ONLY)?.as_deref() == Some("true");
-            let interval = settings::load(conn)?
-                .sync_interval()
-                .map(|d| d.as_secs() as i64);
-            Ok((filter, selected, unread_only, interval))
+            Ok((filter, selected, unread_only, settings::load(conn)?))
         });
         cx.spawn(async move |this, cx| {
             let saved = task.await;
             this.update(cx, |model, cx| {
                 match saved {
-                    Ok((filter, selected, unread_only, interval)) => {
+                    Ok((filter, selected, unread_only, settings)) => {
                         model.filter = filter.unwrap_or(Filter::All);
                         model.selected_id = selected;
                         model.unread_only = unread_only;
-                        model.sync.interval = interval;
+                        model.apply_settings(settings);
                     }
                     Err(e) => model.error = Some(e.to_string()),
                 }
@@ -218,9 +232,7 @@ impl AppModel {
                         model.folders = folders;
                         model.feeds = feeds;
                         model.summary = summary;
-                        if model.sync.last.is_none() {
-                            model.sync.last = model.newest_sync();
-                        }
+                        model.sync.last = model.newest_sync();
                         if first {
                             model.loaded = true;
                             model.startup_sync();
@@ -240,11 +252,12 @@ impl AppModel {
         self.list_generation += 1;
         let generation = self.list_generation;
         let (filter, unread_only) = (self.filter, self.unread_only);
+        let search = self.search.clone();
         let keep_id = self.unread_only.then_some(self.selected_id).flatten();
         let task = self.db(move |conn| {
             let query = repo::ListQuery {
                 filter,
-                search: None,
+                search: Some(&search),
                 unread_only,
                 keep_id,
             };
@@ -328,12 +341,12 @@ impl AppModel {
                     self.error = Some(error.message);
                 }
             }
-            SyncEvent::Finished(done) => {
+            SyncEvent::Finished(_) => {
                 self.sync.running = false;
-                self.sync.last = Some(done.synced_at);
                 // Errors live on the feeds; the sidebar's failing count comes from them.
                 self.reload_sidebar(cx);
                 self.reload_list(cx);
+                self.reload_open_article(cx);
             }
         }
         cx.notify();
@@ -353,6 +366,7 @@ impl AppModel {
             .last
             .is_none_or(|last| crate::format::now() - last > STARTUP_SYNC_AFTER);
         if stale
+            && self.sync.interval.is_some()
             && !self.feeds.is_empty()
             && let Some(syncer) = &self.syncer
         {
@@ -371,29 +385,128 @@ impl AppModel {
 
     /* ---------------- filter ---------------- */
 
-    pub fn set_filter(&mut self, filter: Filter, cx: &mut Context<Self>) {
-        if filter == self.filter {
+    pub fn set_search(&mut self, query: String, cx: &mut Context<Self>) {
+        if self.search == query {
             return;
         }
+        self.search = query;
+        self.reload_list(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn apply_settings(&mut self, settings: settings::Settings) {
+        self.sync.interval = settings.sync_interval().map(|d| d.as_secs() as i64);
+        self.settings = settings;
+    }
+
+    pub(crate) fn report(&mut self, result: Result<String>, cx: &mut Context<Self>) {
+        match result {
+            Ok(message) => {
+                self.error = None;
+                self.message = Some(message);
+                self.undo_read = None;
+                self._message_timeout = Some(cx.spawn(async move |this, cx| {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_secs(8))
+                        .await;
+                    this.update(cx, |model, cx| {
+                        model.message = None;
+                        model.undo_read = None;
+                        cx.notify();
+                    })
+                    .ok();
+                }));
+                self.reload_sidebar(cx);
+                self.reload_list(cx);
+                self.reload_open_article(cx);
+            }
+            Err(error) => self.error = Some(error.to_string()),
+        }
+        cx.notify();
+    }
+
+    pub fn mark_scope_read(&mut self, filter: Filter, scope: String, cx: &mut Context<Self>) {
+        let pending = self.db(move |conn| repo::mark_filter_read_with_undo(conn, filter));
+        cx.spawn(async move |this, cx| {
+            let result = pending.await;
+            this.update(cx, |model, cx| match result {
+                Ok(marked) => {
+                    let count = marked.count();
+                    model.report(Ok(format!("Marked {count} read in {scope}")), cx);
+                    model.undo_read = (count > 0).then_some(marked);
+                }
+                Err(error) => model.report(Err(error), cx),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub fn can_undo_mark(&self) -> bool {
+        self.undo_read.as_ref().is_some_and(|mark| mark.count() > 0)
+    }
+
+    pub fn undo_mark(&mut self, cx: &mut Context<Self>) {
+        let Some(marked) = self.undo_read.take() else {
+            return;
+        };
+        let pending = self.db(move |conn| marked.undo(conn));
+        cx.spawn(async move |this, cx| {
+            let result = pending
+                .await
+                .map(|count| format!("Restored {count} unread"));
+            this.update(cx, |model, cx| model.report(result, cx)).ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub fn set_filter(&mut self, filter: Filter, cx: &mut Context<Self>) {
+        self.set_view(filter, self.unread_only, cx);
+    }
+
+    /// The sidebar's Views: All feeds and Unread are the All filter without and with `u`.
+    pub fn set_view(&mut self, filter: Filter, unread_only: bool, cx: &mut Context<Self>) {
+        if (filter, unread_only) == (self.filter, self.unread_only) {
+            return;
+        }
+        self.back.push((self.filter, self.unread_only));
+        self.forward.clear();
+        self.apply_view(filter, unread_only, cx);
+    }
+
+    fn apply_view(&mut self, filter: Filter, unread_only: bool, cx: &mut Context<Self>) {
+        if filter != self.filter {
+            self.selected = None;
+            self.selected_id = None;
+            self.article = None;
+        }
         self.filter = filter;
-        self.selected = None;
-        self.selected_id = None;
-        self.article = None;
+        self.unread_only = unread_only;
         self.save_view(cx);
         self.reload_list(cx);
         cx.notify();
     }
 
-    /// The sidebar's Views: All feeds and Unread are the All filter without and with `u`.
-    pub fn set_view(&mut self, filter: Filter, unread_only: bool, cx: &mut Context<Self>) {
-        let changed = self.unread_only != unread_only;
-        self.unread_only = unread_only;
-        if filter != self.filter {
-            self.set_filter(filter, cx);
-        } else if changed {
-            self.save_view(cx);
-            self.reload_list(cx);
-            cx.notify();
+    pub fn can_go_back(&self) -> bool {
+        !self.back.is_empty()
+    }
+
+    pub fn can_go_forward(&self) -> bool {
+        !self.forward.is_empty()
+    }
+
+    pub fn go_back(&mut self, cx: &mut Context<Self>) {
+        if let Some((filter, unread)) = self.back.pop() {
+            self.forward.push((self.filter, self.unread_only));
+            self.apply_view(filter, unread, cx);
+        }
+    }
+
+    pub fn go_forward(&mut self, cx: &mut Context<Self>) {
+        if let Some((filter, unread)) = self.forward.pop() {
+            self.back.push((self.filter, self.unread_only));
+            self.apply_view(filter, unread, cx);
         }
     }
 
@@ -429,9 +542,14 @@ impl AppModel {
     fn save_view(&self, cx: &mut Context<Self>) {
         let filter = serde_json::to_string(&self.filter).unwrap_or_default();
         let unread_only = self.unread_only.to_string();
+        let selected = self
+            .selected_id
+            .map(|id| id.to_string())
+            .unwrap_or_default();
         self.write(cx, move |conn| {
             repo::set_ui_state(conn, KEY_FILTER, &filter)?;
-            repo::set_ui_state(conn, KEY_UNREAD_ONLY, &unread_only)
+            repo::set_ui_state(conn, KEY_UNREAD_ONLY, &unread_only)?;
+            repo::set_ui_state(conn, KEY_SELECTED, &selected)
         });
     }
 
@@ -455,6 +573,9 @@ impl AppModel {
             return;
         };
         let id = row.id;
+        if self.selected_id != Some(id) {
+            self.article = None;
+        }
         self.selected = Some(ix);
         self.selected_id = Some(id);
         self.write(cx, move |conn| {
@@ -478,6 +599,12 @@ impl AppModel {
             })
             .ok();
         }));
+    }
+
+    fn reload_open_article(&mut self, cx: &mut Context<Self>) {
+        if let Some(id) = self.selected_id {
+            self.load_article(id, cx);
+        }
     }
 
     /// `j`/`k`: clamped at both ends; with nothing selected, down starts at the top and up at
@@ -562,6 +689,9 @@ impl AppModel {
         }
         row.is_read = read;
         let (id, feed_id) = (row.id, row.feed_id);
+        if let Some(marked) = &mut self.undo_read {
+            marked.exclude(id);
+        }
         if let Some(article) = self.article.as_mut().filter(|a| a.id == id) {
             article.is_read = read;
         }

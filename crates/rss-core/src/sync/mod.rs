@@ -4,6 +4,7 @@
 //! owns, so the engine knows nothing about the window it is reporting to. The
 //! futures here need a tokio runtime (reqwest and the timers use it).
 
+mod extract;
 pub mod fetch;
 pub mod hn;
 pub mod parse;
@@ -141,6 +142,9 @@ async fn sync_many(events: &SyncEvents, db: Arc<Db>, feed_ids: Vec<i64>) {
 
             match sync_feed(&db, feed_id).await {
                 Ok(new_count) => {
+                    if let Err(error) = extract::run(&db, feed_id).await {
+                        eprintln!("Could not cache full articles for feed {feed_id}: {error}");
+                    }
                     emit(
                         &events,
                         SyncEvent::FeedUpdated(SyncFeedUpdated { feed_id, new_count }),
@@ -265,6 +269,41 @@ pub async fn refresh_feed(events: SyncEvents, db: Arc<Db>, feed_id: i64) {
 /// [`AppError::DuplicateFeed`] if the feed is already subscribed, matched the
 /// forgiving way [`repo::find_feed_by_url`] matches.
 pub async fn add_feed(db: &Db, input: &str, folder_id: Option<i64>) -> Result<Feed> {
+    let prepared = prepare_feed(db, input).await?;
+    db.with(|conn| prepared.subscribe(conn, folder_id))
+}
+
+pub struct PreparedFeed {
+    pub url: Url,
+    pub title: String,
+    parsed: parse::ParsedFeed,
+}
+
+impl PreparedFeed {
+    pub fn article_count(&self) -> usize {
+        self.parsed.articles.len()
+    }
+
+    pub fn subscribe(&self, conn: &rusqlite::Connection, folder_id: Option<i64>) -> Result<Feed> {
+        let tx = conn.unchecked_transaction()?;
+        let feed_id = repo::insert_feed(
+            &tx,
+            &self.title,
+            self.url.as_str(),
+            self.parsed.site_url.as_deref(),
+            folder_id,
+        )?;
+        for article in &self.parsed.articles {
+            repo::upsert_article(&tx, feed_id, article)?;
+        }
+        repo::mark_feed_synced(&tx, feed_id, None, None)?;
+        tx.commit()?;
+        repo::get_feed(conn, feed_id)
+    }
+}
+
+/// Resolves and parses a subscription without changing the database.
+pub async fn prepare_feed(db: &Db, input: &str) -> Result<PreparedFeed> {
     let requested = fetch::normalize_url(input)?;
 
     // Check what the user actually typed, before touching the network. Pasting
@@ -301,21 +340,10 @@ pub async fn add_feed(db: &Db, input: &str, folder_id: Option<i64>) -> Result<Fe
         .clone()
         .unwrap_or_else(|| feed_url.host_str().unwrap_or("untitled feed").to_string());
 
-    db.with(|conn| {
-        let tx = conn.unchecked_transaction()?;
-        let feed_id = repo::insert_feed(
-            &tx,
-            &title,
-            feed_url.as_str(),
-            parsed.site_url.as_deref(),
-            folder_id,
-        )?;
-        for article in &parsed.articles {
-            repo::upsert_article(&tx, feed_id, article)?;
-        }
-        repo::mark_feed_synced(&tx, feed_id, None, None)?;
-        tx.commit()?;
-        repo::get_feed(conn, feed_id)
+    Ok(PreparedFeed {
+        url: feed_url,
+        title,
+        parsed,
     })
 }
 

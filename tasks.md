@@ -6,6 +6,8 @@ read-only in `design/`.
 
 ## Status
 
+**Tauri v1 is deprecated.** This is its verification record. Active work follows [plan-gpui.md](plan-gpui.md).
+
 **v1 is built and verified.** E1–E11 are complete; every story below is implemented and its
 acceptance criteria checked against the running app. See "Verification record" at the bottom
 for what was actually exercised, and "Deferred" for the deliberate gaps.

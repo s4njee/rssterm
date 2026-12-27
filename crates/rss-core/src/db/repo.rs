@@ -154,12 +154,12 @@ pub fn rename_folder(conn: &Connection, id: i64, name: &str) -> Result<()> {
     if name.is_empty() {
         return Err(AppError::Other("folder name cannot be empty".into()));
     }
-    if let Some(existing) = find_folder_by_name(conn, name)? {
-        if existing != id {
-            return Err(AppError::Other(format!(
-                "a folder called {name} already exists"
-            )));
-        }
+    if let Some(existing) = find_folder_by_name(conn, name)?
+        && existing != id
+    {
+        return Err(AppError::Other(format!(
+            "a folder called {name} already exists"
+        )));
     }
     update_one(
         conn,
@@ -179,7 +179,8 @@ pub fn delete_folder(conn: &Connection, id: i64) -> Result<()> {
 
 const FEED_COLUMNS: &str = "fe.id, fe.folder_id, fe.title, fe.feed_url, fe.site_url,
      fe.last_synced_at, fe.last_error, fe.sort_order,
-     (SELECT count(*) FROM articles a WHERE a.feed_id = fe.id AND a.is_read = 0)";
+     (SELECT count(*) FROM articles a WHERE a.feed_id = fe.id AND a.is_read = 0),
+     fe.fetch_full_content";
 
 fn map_feed(row: &rusqlite::Row) -> rusqlite::Result<Feed> {
     Ok(Feed {
@@ -192,6 +193,7 @@ fn map_feed(row: &rusqlite::Row) -> rusqlite::Result<Feed> {
         last_error: row.get(6)?,
         sort_order: row.get(7)?,
         unread_count: row.get(8)?,
+        fetch_full_content: row.get(9)?,
     })
 }
 
@@ -371,6 +373,25 @@ pub fn move_feed(conn: &Connection, id: i64, folder_id: Option<i64>) -> Result<(
         "UPDATE feeds SET folder_id = ?2 WHERE id = ?1",
         params![id, folder_id],
     )
+}
+
+pub fn set_fetch_full_content(conn: &Connection, id: i64, enabled: bool) -> Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    if enabled {
+        tx.execute(
+            "UPDATE articles SET extraction_attempted_at = NULL
+             WHERE feed_id = ?1 AND extracted_html IS NULL
+                 AND EXISTS (SELECT 1 FROM feeds WHERE id = ?1 AND NOT fetch_full_content)",
+            params![id],
+        )?;
+    }
+    update_one(
+        &tx,
+        "UPDATE feeds SET fetch_full_content = ?2 WHERE id = ?1",
+        params![id, enabled],
+    )?;
+    tx.commit()?;
+    Ok(())
 }
 
 /// Conditional-GET validators, read before each fetch.
@@ -587,7 +608,8 @@ pub fn get_article(conn: &Connection, id: i64) -> Result<ArticleFull> {
     conn.query_row(
         "SELECT a.id, a.feed_id, fe.title, fo.name, a.title, a.url, a.author,
                 a.published_at, a.content_html, a.summary,
-                a.is_read, a.is_starred, a.is_saved
+                a.is_read, a.is_starred, a.is_saved,
+                CASE WHEN fe.fetch_full_content THEN a.extracted_html END
          FROM articles a
          JOIN feeds fe ON fe.id = a.feed_id
          LEFT JOIN folders fo ON fo.id = fe.folder_id
@@ -605,6 +627,7 @@ pub fn get_article(conn: &Connection, id: i64) -> Result<ArticleFull> {
                 published_at: row.get(7)?,
                 content_html: row.get(8)?,
                 summary: row.get(9)?,
+                extracted_html: row.get(13)?,
                 is_read: row.get(10)?,
                 is_starred: row.get(11)?,
                 is_saved: row.get(12)?,
@@ -647,6 +670,11 @@ pub fn set_read(conn: &Connection, ids: &[i64], read: bool) -> Result<()> {
 /// ignores any search text and the unread-only toggle: it acts on the whole
 /// filter, not on whatever subset the list pane happens to be showing.
 pub fn mark_filter_read(conn: &Connection, filter: Filter) -> Result<usize> {
+    let (sql, args) = mark_filter_read_query(filter, now());
+    Ok(conn.execute(&sql, params_from_iter(args))?)
+}
+
+fn mark_filter_read_query(filter: Filter, at: i64) -> (String, Vec<Value>) {
     let (clause, arg): (&str, Option<Value>) = match filter {
         Filter::All => ("1 = 1", None),
         Filter::Starred => ("is_starred = 1", None),
@@ -657,14 +685,56 @@ pub fn mark_filter_read(conn: &Connection, filter: Filter) -> Result<usize> {
             Some(id.into()),
         ),
     };
-    // Stamps `read_at` for the same reason `set_read` does — retention prunes on
-    // it, and a row marked read without one would never be pruned at all.
     let sql =
         format!("UPDATE articles SET is_read = 1, read_at = ? WHERE is_read = 0 AND {clause}");
-    let mut args: Vec<Value> = vec![now().into()];
+    let mut args: Vec<Value> = vec![at.into()];
     args.extend(arg);
-    let changed = conn.execute(&sql, params_from_iter(args))?;
-    Ok(changed)
+    (sql, args)
+}
+
+pub struct MarkedRead {
+    at: i64,
+    articles: Vec<(i64, i64, String)>,
+}
+
+impl MarkedRead {
+    pub fn count(&self) -> usize {
+        self.articles.len()
+    }
+
+    pub fn exclude(&mut self, id: i64) {
+        self.articles.retain(|(article, _, _)| *article != id);
+    }
+
+    pub fn undo(&self, conn: &Connection) -> Result<usize> {
+        let tx = conn.unchecked_transaction()?;
+        let restored = {
+            let mut stmt = tx.prepare(
+                "UPDATE articles SET is_read = 0, read_at = NULL
+                 WHERE id = ?1 AND feed_id = ?2 AND guid = ?3 AND is_read = 1 AND read_at = ?4",
+            )?;
+            let mut count = 0;
+            for (id, feed, guid) in &self.articles {
+                count += stmt.execute(params![id, feed, guid, self.at])?;
+            }
+            count
+        };
+        tx.commit()?;
+        Ok(restored)
+    }
+}
+
+pub fn mark_filter_read_with_undo(conn: &Connection, filter: Filter) -> Result<MarkedRead> {
+    let at = now();
+    let (sql, args) = mark_filter_read_query(filter, at);
+    let mut stmt = conn.prepare(&(sql + " RETURNING id, feed_id, guid"))?;
+    let rows = stmt.query_map(params_from_iter(args), |row| {
+        Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+    })?;
+    Ok(MarkedRead {
+        at,
+        articles: rows.collect::<rusqlite::Result<_>>()?,
+    })
 }
 
 /// Flips `column` for one article and returns the new value.
@@ -747,13 +817,20 @@ pub fn unread_summary(conn: &Connection) -> Result<UnreadSummary> {
 /// failing to prune is a much smaller sin than deleting something wrongly.
 pub fn prune_articles(conn: &Connection, retention_days: i64) -> Result<usize> {
     let cutoff = now() - retention_days * 24 * 3600;
-    let deleted = conn.execute(
-        "DELETE FROM articles
-          WHERE is_read = 1 AND is_starred = 0 AND is_saved = 0
-            AND read_at IS NOT NULL AND read_at < ?1",
-        params![cutoff],
-    )?;
-    Ok(deleted)
+    Ok(conn.execute(&format!("DELETE {PRUNABLE_ARTICLES}"), [cutoff])?)
+}
+
+const PRUNABLE_ARTICLES: &str = "FROM articles
+    WHERE is_read = 1 AND is_starred = 0 AND is_saved = 0 AND read_at < ?1";
+
+/// Counts the articles currently eligible for deletion under the selected retention period.
+pub fn count_prunable_articles(conn: &Connection, retention_days: i64) -> Result<i64> {
+    let cutoff = now() - retention_days * 24 * 3600;
+    Ok(conn.query_row(
+        &format!("SELECT count(*) {PRUNABLE_ARTICLES}"),
+        [cutoff],
+        |row| row.get(0),
+    )?)
 }
 
 /// An article as produced by the sync pipeline, ready to store.
@@ -787,7 +864,9 @@ pub fn upsert_article(conn: &Connection, feed_id: i64, article: &IncomingArticle
         Some(id) => {
             conn.execute(
                 "UPDATE articles SET title = ?2, url = ?3, author = ?4, published_at = ?5,
-                        content_html = ?6, summary = ?7
+                        content_html = ?6, summary = ?7,
+                        extracted_html = CASE WHEN url IS ?3 AND content_html IS ?6 AND summary IS ?7 THEN extracted_html END,
+                        extraction_attempted_at = CASE WHEN url IS ?3 AND content_html IS ?6 AND summary IS ?7 THEN extraction_attempted_at END
                  WHERE id = ?1",
                 params![
                     id,
@@ -821,6 +900,72 @@ pub fn upsert_article(conn: &Connection, feed_id: i64, article: &IncomingArticle
             Ok(true)
         }
     }
+}
+
+pub(crate) struct ExtractionCandidate {
+    pub id: i64,
+    pub url: String,
+    pub original: String,
+}
+
+/// Claims a few pages before making requests. A failed attempt is retried a
+/// day later, with untried pages first so failures cannot block the backlog.
+pub(crate) fn claim_extraction_candidates(
+    conn: &Connection,
+    feed_id: i64,
+    limit: i64,
+) -> Result<Vec<ExtractionCandidate>> {
+    let now = now();
+    let tx = conn.unchecked_transaction()?;
+    let candidates = {
+        let mut stmt = tx.prepare(
+            "SELECT a.id, a.url, coalesce(nullif(a.content_html, ''), a.summary, '')
+             FROM articles a JOIN feeds fe ON fe.id = a.feed_id
+             WHERE a.feed_id = ?1 AND fe.fetch_full_content AND a.url IS NOT NULL
+                 AND a.extracted_html IS NULL
+                 AND (a.extraction_attempted_at IS NULL OR a.extraction_attempted_at <= ?2)
+             ORDER BY a.extraction_attempted_at NULLS FIRST,
+                 coalesce(a.published_at, a.created_at) DESC, a.id DESC LIMIT ?3",
+        )?;
+        let rows = stmt.query_map(params![feed_id, now - 86_400, limit], |row| {
+            Ok(ExtractionCandidate {
+                id: row.get(0)?,
+                url: row.get(1)?,
+                original: row.get(2)?,
+            })
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    for candidate in &candidates {
+        tx.execute(
+            "UPDATE articles SET extraction_attempted_at = ?2 WHERE id = ?1",
+            params![candidate.id, now],
+        )?;
+    }
+    tx.commit()?;
+    Ok(candidates)
+}
+
+pub(crate) fn store_extracted_html(
+    conn: &Connection,
+    feed_id: i64,
+    candidate: &ExtractionCandidate,
+    html: &str,
+) -> Result<()> {
+    conn.execute(
+        "UPDATE articles SET extracted_html = ?4
+         WHERE id = ?1 AND feed_id = ?2 AND url = ?3
+             AND coalesce(nullif(content_html, ''), summary, '') = ?5
+             AND EXISTS (SELECT 1 FROM feeds WHERE id = ?2 AND fetch_full_content)",
+        params![
+            candidate.id,
+            feed_id,
+            candidate.url,
+            html,
+            candidate.original
+        ],
+    )?;
+    Ok(())
 }
 
 /* ---------------- ui state ---------------- */

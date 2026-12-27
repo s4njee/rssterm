@@ -17,6 +17,10 @@ pub struct Syncer {
 }
 
 impl Syncer {
+    pub(crate) fn runtime(&self) -> &tokio::runtime::Handle {
+        &self.runtime
+    }
+
     /// Starts the runtime and the interval scheduler. The receiver gets every [`SyncEvent`],
     /// from the scheduler and from [`Syncer::refresh_all`] alike.
     pub fn start(db: Arc<Db>) -> anyhow::Result<(Arc<Self>, Receiver<SyncEvent>)> {
@@ -55,5 +59,21 @@ impl Syncer {
             self.guard.clone(),
             true,
         ));
+    }
+
+    pub(crate) fn refresh_feed(&self, id: i64) {
+        self.runtime
+            .spawn(sync::refresh_feed(self.events.clone(), self.db.clone(), id));
+    }
+
+    pub(crate) async fn prepare_feed(
+        &self,
+        input: String,
+    ) -> rss_core::error::Result<sync::PreparedFeed> {
+        let db = self.db.clone();
+        self.runtime
+            .spawn(async move { sync::prepare_feed(&db, &input).await })
+            .await
+            .map_err(|e| rss_core::error::AppError::Other(e.to_string()))?
     }
 }

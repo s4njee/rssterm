@@ -9,15 +9,27 @@ publish = false
 
 [dependencies]
 rss-core.workspace = true
+rss-html = { path = "../rss-html" }
 anyhow.workspace = true
+avif-rust = "=0.1.2"
+image = { version = "0.25.9", default-features = false, features = ["png"] }
 async-channel.workspace = true
 blackbird.workspace = true
 dirs.workspace = true
 gpui.workspace = true
-mkit = { workspace = true, features = ["tooltip", "key-hint"] }
+mkit = { workspace = true, features = ["tooltip", "key-hint", "text-field", "select", "context-menu", "tabs", "switch"] }
 rusqlite.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
+url.workspace = true
+unicode-segmentation = "1"
+reqwest.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6.4"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSApplication", "NSDockTile", "NSResponder"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSString"] }
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }

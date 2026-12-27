@@ -1,14 +1,7 @@
 //! User settings.
 //!
-//! Deliberately two knobs. Both exist because their default silently fails a
-//! real slice of users: 15-minute polling is wrong on a metered connection, and
-//! a 90-day retention *deletes their articles*. Everything else the app does is
-//! either a design decision (the palette, the typography) or has a right answer
-//! — neither of which is a setting.
-//!
-//! The bar for a third: the default must fail enough people to be worth a
-//! permanent knob, a migration path and a line of UI, forever. "Someone might
-//! want it" is not that bar.
+//! Sync cadence and retention control network usage and storage. The optional
+//! Dock badge is a macOS display preference and defaults to off.
 
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -27,6 +20,8 @@ pub const RETENTION_CHOICES: &[i64] = &[0, 30, 90, 365];
 pub struct Settings {
     pub sync_interval_minutes: i64,
     pub retention_days: i64,
+    #[serde(default)]
+    pub show_dock_badge: bool,
 }
 
 impl Default for Settings {
@@ -34,6 +29,7 @@ impl Default for Settings {
         Self {
             sync_interval_minutes: 15,
             retention_days: 90,
+            show_dock_badge: false,
         }
     }
 }
@@ -65,6 +61,7 @@ impl Settings {
                 RETENTION_CHOICES,
                 default.retention_days,
             ),
+            show_dock_badge: self.show_dock_badge,
         }
     }
 
@@ -126,6 +123,7 @@ mod tests {
         let wanted = Settings {
             sync_interval_minutes: 60,
             retention_days: 365,
+            show_dock_badge: true,
         };
         assert_eq!(db.with(|conn| save(conn, wanted)).unwrap(), wanted);
         assert_eq!(db.with(load).unwrap(), wanted);
@@ -142,6 +140,7 @@ mod tests {
                         // A hot-loop interval and a delete-everything retention.
                         sync_interval_minutes: -5,
                         retention_days: -1,
+                        ..Settings::default()
                     },
                 )
             })
@@ -160,6 +159,7 @@ mod tests {
                     Settings {
                         sync_interval_minutes: 1, // not offered; would be a lot of polling
                         retention_days: 90,
+                        ..Settings::default()
                     },
                 )
             })
@@ -180,6 +180,7 @@ mod tests {
         let manual = Settings {
             sync_interval_minutes: 0,
             retention_days: 0,
+            ..Settings::default()
         };
         assert_eq!(
             manual.sync_interval(),
@@ -198,6 +199,7 @@ mod tests {
         let settings = Settings {
             sync_interval_minutes: 30,
             retention_days: 365,
+            ..Settings::default()
         };
         assert_eq!(settings.sync_interval().unwrap().as_secs(), 1800);
         assert_eq!(settings.retention(), Some(365));

@@ -251,7 +251,14 @@ fn a_finished_sync_brings_in_new_articles(cx: &mut TestAppContext) {
     model.update(cx, |m, cx| m.on_sync_event(SyncEvent::Started, cx));
     assert!(model.read_with(cx, |m, _| m.sync.running));
     // A newer article lands while the sync runs.
-    s.db.with(|c| add(c, s.hn, 99)).unwrap();
+    s.db.with(|c| {
+        add(c, s.hn, 99)?;
+        repo::mark_feed_synced(c, s.hn, None, None)
+    })
+    .unwrap();
+    let synced_at =
+        s.db.with(|c| Ok(repo::get_feed(c, s.hn)?.last_synced_at))
+            .unwrap();
     model.update(cx, |m, cx| {
         m.on_sync_event(
             SyncEvent::Finished(SyncFinished {
@@ -265,7 +272,7 @@ fn a_finished_sync_brings_in_new_articles(cx: &mut TestAppContext) {
     cx.run_until_parked();
     model.read_with(cx, |m, _| {
         assert!(!m.sync.running);
-        assert_eq!(m.sync.last, Some(1_800_000_000));
+        assert_eq!(m.sync.last, synced_at);
         assert_eq!(m.rows.len(), 11);
         assert_eq!(m.summary.total, 10, "9 left after reading one, and 1 new");
         // The new one is on top, and the article you had open is still selected.
@@ -278,10 +285,7 @@ fn a_finished_sync_brings_in_new_articles(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_keys_drive_the_list(cx: &mut TestAppContext) {
     let s = seed();
-    cx.update(|cx| {
-        blackbird::theme::apply(crate::theme::palette(), cx);
-        crate::keys::bind(cx);
-    });
+    cx.update(crate::init);
     let model = model(&s.db, cx);
     let (_, window) = cx.add_window_view(|window, cx| Workspace::new(model.clone(), window, cx));
     let selected = |window: &mut gpui::VisualTestContext| {
@@ -306,4 +310,36 @@ fn the_keys_drive_the_list(cx: &mut TestAppContext) {
         assert!(row.is_starred && row.is_saved);
         assert_eq!((m.summary.starred, m.summary.saved), (1, 1));
     });
+}
+
+#[gpui::test]
+fn search_and_dialogs_keep_article_shortcuts_out_of_text_fields(cx: &mut TestAppContext) {
+    let s = seed();
+    cx.update(crate::init);
+    let model = model(&s.db, cx);
+    let (_, window) = cx.add_window_view(|window, cx| Workspace::new(model.clone(), window, cx));
+
+    window.simulate_keystrokes("/");
+    window.run_until_parked();
+    window.simulate_input("lobsters");
+    window.run_until_parked();
+    model.read_with(window, |m, _| {
+        assert_eq!(m.search, "lobsters");
+        assert_eq!(m.rows.len(), 3);
+        assert_eq!(m.selected, None);
+    });
+    window.simulate_keystrokes("enter j");
+    window.run_until_parked();
+    assert_eq!(model.read_with(window, |m, _| m.selected), Some(0));
+
+    window.simulate_keystrokes("a s");
+    window.run_until_parked();
+    assert_eq!(model.read_with(window, |m, _| m.summary.starred), 0);
+    window.simulate_keystrokes("escape s");
+    window.run_until_parked();
+    assert_eq!(model.read_with(window, |m, _| m.summary.starred), 1);
+
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    assert_eq!(model.read_with(window, |m, _| m.rows.len()), 10);
 }

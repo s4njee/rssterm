@@ -38,17 +38,15 @@ fn hn_api_client() -> &'static reqwest::Client {
 
 /// Extracts the HN item id from a ycombinator link in the given HTML.
 pub fn extract_hn_item_id(html: &str) -> Option<u64> {
-    let lower = html.to_lowercase();
+    let lower = html.to_ascii_lowercase();
     let mut pos = 0;
 
     while let Some(start) = lower[pos..].find("href=\"") {
         let abs_start = pos + start + 6;
         if let Some(end) = html[abs_start..].find('"') {
             let url = &html[abs_start..abs_start + end];
-            if url.contains("ycombinator.com/item?id=") {
-                if let Some(id) = extract_item_id_from_url(url) {
-                    return Some(id);
-                }
+            if let Some(id) = extract_item_id_from_url(url) {
+                return Some(id);
             }
             pos = abs_start + end + 1;
         } else {
@@ -60,6 +58,9 @@ pub fn extract_hn_item_id(html: &str) -> Option<u64> {
 
 fn extract_item_id_from_url(url: &str) -> Option<u64> {
     Url::parse(url).ok().and_then(|u| {
+        if u.host_str() != Some(HN_HOST) || u.path() != "/item" {
+            return None;
+        }
         u.query_pairs()
             .find(|(k, _)| k == "id")
             .and_then(|(_, v)| v.parse().ok())
@@ -89,14 +90,14 @@ pub fn enrich_article(article: &mut IncomingArticle) {
 
     let mut html = String::with_capacity(256);
 
-    if let Some(url) = article.url.as_deref() {
-        if !url.contains(HN_HOST) {
-            html.push_str("<div class=\"hn-story-link\">");
-            html.push_str("<a href=\"");
-            html.push_str(url);
-            html.push_str("\">read full article</a>");
-            html.push_str("</div>");
-        }
+    if let Some(url) = article.url.as_deref()
+        && !url.contains(HN_HOST)
+    {
+        html.push_str("<div class=\"hn-story-link\">");
+        html.push_str("<a href=\"");
+        html.push_str(&quick_xml::escape::escape(url));
+        html.push_str("\">read full article</a>");
+        html.push_str("</div>");
     }
 
     // Hidden from view but kept in the markup: the reader detects HN articles
@@ -166,7 +167,10 @@ async fn fetch_item(id: u64) -> Option<HnItem> {
 /// opens an article, not during sync.
 pub async fn fetch_comments_for_article(content_html: &str) -> Option<HnCommentsResponse> {
     let item_id = extract_hn_item_id(content_html)?;
+    fetch_comments(item_id).await
+}
 
+pub async fn fetch_comments(item_id: u64) -> Option<HnCommentsResponse> {
     let story = fetch_item(item_id).await?;
     let kids = story.kids.unwrap_or_default();
     let total = story.descendants.unwrap_or(kids.len() as u64);

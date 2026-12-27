@@ -5,6 +5,8 @@ thesis: **calm and lightweight beats capable**. Every item below states why it
 earns its place; anything that can't justify itself against that bar lives in
 "Not doing" at the bottom.
 
+Open items apply to the GPUI app. Completed Tauri items below are the historical record.
+
 Effort: **S** = under an hour, **M** = a session, **L** = multiple sessions.
 
 ---
@@ -168,7 +170,10 @@ sidebar read was an unhandled rejection the user never saw; a nested `if
 ## P3 — Features with a real case
 
 - **F7 (M) Minimal settings, terminal-style.** ✅ **done**
-  A `$ set` prompt on `,` (and the app menu's ⌘,), in the same shape as `$ add`.
+  GPUI groups the controls under Appearance, Sync, Storage, and Keyboard. The Storage
+  section previews the number of articles eligible for pruning before you save.
+
+  The original Tauri app opened a `$ set` prompt on `,` and from the app menu.
   Exactly two settings — sync interval and retention — both of which were
   hardcoded constants the user could not see. Values are picked from a fixed
   list, not typed: with two settings and a handful of sensible answers, a list
@@ -189,26 +194,18 @@ sidebar read was an unhandled rejection the user never saw; a nested `if
     the result reports the count ("pruned 5 old articles") rather than doing it
     quietly.
 
-- **F8 (L) Full-text extraction, per-feed and opt-in.**
-  The deliberate v1 gap that hurts most in practice: summary-only feeds (HN
-  links, many newsletters) make the reader pane a teaser. Add "fetch full
-  content" as a per-feed toggle (context menu) using a readability-style
-  extraction in Rust, run at sync time, stored in a separate column so the
-  original is never destroyed, sanitized by the existing ammonia pass.
-  Opt-in per feed keeps sync fast and respects sites that don't want it.
-  This is the one L-sized item that clearly earns its complexity.
+- **F8 (L) Full-text extraction, per-feed and opt-in.** Implemented in GPUI.
+  The feed menu enables automatic readability extraction on sync. Each check attempts up to four
+  uncached article pages per feed. Pages excluded by robots.txt, inaccessible pages, and short
+  extractions fall back to the feed text. Sanitized extracted HTML is cached separately and
+  remains available offline. Turning the toggle off restores the feed's own body.
 
-- **F9 (S) Dock badge with unread count (macOS).**
-  Calmer than notifications, already the platform idiom, and one
-  `set_badge_count` call on the existing `unread_summary` reload path. Off by
-  default if F7 lands; otherwise always-on is fine — the design's whole point
-  is that the unread count is the one signal that matters.
+- **F9 (S) Dock badge with unread count (macOS).** Implemented in GPUI.
+  The badge defaults to off and updates with the unread summary when enabled in Settings.
 
-- **F10 (M) Signed, notarized release build.**
-  Currently the bundle is unsigned, so distribution means right-click-open
-  instructions. Signing + notarization in CI (needs an Apple Developer cert as
-  a repo secret). Explicitly *not* auto-update — `tauri-plugin-updater` plus
-  an update server is real complexity; a GitHub Releases page is not.
+- **F10 (M) Signed, notarized release build.** The GPUI bundle script and manual CI workflow
+  are in place. The end-to-end signing and notarization run requires the Developer ID
+  certificate and App Store Connect secrets listed in [README.md](README.md#macos-packages).
 
 ## P4 — Only if a real need shows up
 
@@ -238,8 +235,8 @@ not overlooked. Revisit only if the app's mission changes.
   portability story.
 - **Notifications.** The design's thesis is that attention is a budget; a
   reader that interrupts you has failed. The dock badge (F9) is the ceiling.
-- **Theming / user-configurable colors.** The palette *is* the product. One
-  accent, two surfaces, a text ramp — a theme system would exist to break it.
+- **Editing individual theme tokens.** The GPUI appearance controls expose schemes,
+  accents, background tints, and interface scale.
 - **Tagging, scoring, AI summaries, read-time analytics.** All of them turn a
   reader into a dashboard. Star and save-for-later are the entire
   organizational surface, deliberately.
@@ -250,28 +247,12 @@ not overlooked. Revisit only if the app's mission changes.
 - **Plugin system / extensibility hooks.** The failure mode of every reader
   that came before. The codebase is small enough to just edit.
 - **Auto-update.** See F10 — a Releases page suffices at this scale.
-- **Animations/transitions.** Locked out globally in `app.css` by design.
+- **Animations/transitions.** The interface responds immediately by design.
 
 ---
 
-## Suggested next session
+## Remaining release verification
 
-P1, P2 and F7 are done: every feature the backend implements has a surface, the
-design's `--unread` copy is true, keyboard-first holds end to end, storage is
-bounded, and the two constants that silently governed the app are now visible
-and changeable.
-
-**P1b is clear.** The two that silently lost data (B6, B7) and the eight that
-followed are all fixed and verified in the running app.
-
-One lesson worth keeping: every one of those was found by *reading* or *driving*
-the code, not by the test suite, which was green throughout. B14 in particular —
-a confirmation dialog that never appeared while its action went ahead anyway —
-could only have been caught by clicking the button.
-
-**F8 (full-text extraction)** is the next feature, on demand — the one users
-will actually feel, and the only remaining item whose complexity is clearly
-earned. F9 (dock badge) and F10 (signing) are both small and independent.
-
-Before adding a third setting, re-read the bar in `settings.rs`. The pressure
-to add "just one more" is exactly what the Not-doing list exists to resist.
+The GPUI source cutover is complete. Verify the signed, notarized artifact through GitHub's
+`macos-release` environment and complete a week of routine use before tagging.
+[GPUI milestones](plan-gpui.md#8-milestones)

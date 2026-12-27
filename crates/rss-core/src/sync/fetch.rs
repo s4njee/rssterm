@@ -54,7 +54,7 @@ pub async fn fetch(
         request = request.header(reqwest::header::IF_MODIFIED_SINCE, last_modified);
     }
 
-    let response = request.send().await?;
+    let mut response = request.send().await?;
 
     if response.status() == reqwest::StatusCode::NOT_MODIFIED {
         return Ok(FetchOutcome::NotModified);
@@ -67,12 +67,12 @@ pub async fn fetch(
         )));
     }
 
-    if let Some(len) = response.content_length() {
-        if len > MAX_BODY_BYTES {
-            return Err(AppError::Network(format!(
-                "{url} is too large ({len} bytes)"
-            )));
-        }
+    if let Some(len) = response.content_length()
+        && len > MAX_BODY_BYTES
+    {
+        return Err(AppError::Network(format!(
+            "{url} is too large ({len} bytes)"
+        )));
     }
 
     let header = |name: reqwest::header::HeaderName| {
@@ -87,14 +87,17 @@ pub async fn fetch(
     let content_type = header(reqwest::header::CONTENT_TYPE);
     let final_url = Url::parse(response.url().as_str()).unwrap_or_else(|_| url.clone());
 
-    let bytes = response.bytes().await?;
-    // Servers may omit content-length; enforce the cap on what actually arrived.
-    if bytes.len() as u64 > MAX_BODY_BYTES {
-        return Err(AppError::Network(format!("{url} is too large")));
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        // Servers can omit content-length or send a compressed body.
+        if (bytes.len() + chunk.len()) as u64 > MAX_BODY_BYTES {
+            return Err(AppError::Network(format!("{url} is too large")));
+        }
+        bytes.extend_from_slice(&chunk);
     }
 
     Ok(FetchOutcome::Body {
-        bytes: bytes.to_vec(),
+        bytes,
         etag,
         last_modified,
         final_url,
@@ -143,7 +146,7 @@ fn looks_like_feed(bytes: &[u8], content_type: Option<&str>) -> bool {
 /// Deliberately a scan rather than a full parse: we need one attribute set from
 /// the head, and pulling in an HTML tree for it is not worth the weight.
 fn discover_in_html(html: &str, base: &Url) -> Option<Url> {
-    let lower = html.to_lowercase();
+    let lower = html.to_ascii_lowercase();
     let mut search_from = 0;
 
     while let Some(start) = lower[search_from..].find("<link").map(|i| search_from + i) {
@@ -164,10 +167,10 @@ fn discover_in_html(html: &str, base: &Url) -> Option<Url> {
 
         // Read href off the original casing — URLs are case-sensitive.
         let original = &html[start..end];
-        if let Some(href) = attribute(original, "href") {
-            if let Ok(url) = base.join(&href) {
-                return Some(url);
-            }
+        if let Some(href) = attribute(original, "href")
+            && let Ok(url) = base.join(&href)
+        {
+            return Some(url);
         }
     }
     None
@@ -175,7 +178,7 @@ fn discover_in_html(html: &str, base: &Url) -> Option<Url> {
 
 /// Pulls `name="value"` out of a tag, tolerating single or double quotes.
 fn attribute(tag: &str, name: &str) -> Option<String> {
-    let lower = tag.to_lowercase();
+    let lower = tag.to_ascii_lowercase();
     let key = format!("{name}=");
     let at = lower.find(&key)? + key.len();
     let rest = &tag[at..];

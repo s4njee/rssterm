@@ -1,5 +1,8 @@
 # rssterm — Implementation Plan
 
+This is the archived Tauri v1 plan. Tauri is deprecated. Active development, verification, and
+releases follow [the GPUI plan](plan-gpui.md).
+
 A keyboard-first RSS reader with a terminal aesthetic, built with **Rust + Tauri 2**.
 Design reference: `~/Downloads/design_handoff_rss_reader/` (`RSS Reader.dc.html` + `README.md`) — hi-fi, final tokens/spacing/copy are specified there and mirrored below.
 

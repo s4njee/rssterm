@@ -1,0 +1,11 @@
+[package]
+name = "rss-html"
+description = "Converts sanitized feed HTML into reader blocks"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+ego-tree = "0.10"
+scraper = { version = "0.25", default-features = false }

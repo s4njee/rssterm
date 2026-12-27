@@ -83,6 +83,12 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE articles ADD COLUMN read_at INTEGER;
     UPDATE articles SET read_at = created_at WHERE is_read = 1;
     "#,
+    // v4 — full-text fetching is opt-in and never overwrites the feed's body.
+    r#"
+    ALTER TABLE feeds ADD COLUMN fetch_full_content INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE articles ADD COLUMN extracted_html TEXT;
+    ALTER TABLE articles ADD COLUMN extraction_attempted_at INTEGER;
+    "#,
 ];
 
 /// Bring `conn` up to the latest schema version. Safe to call on every launch.

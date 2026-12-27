@@ -7,17 +7,23 @@ use blackbird::scale::px;
 use blackbird::theme::Palette;
 use blackbird::widgets::{icon, inset_bar, tip};
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Entity, FocusHandle, Focusable, FontWeight,
-    InteractiveElement, IntoElement, MouseButton, MouseDownEvent, ParentElement, Render,
-    ScrollStrategy, SharedString, StatefulInteractiveElement, Styled, Subscription,
-    UniformListScrollHandle, Window, div, prelude::*, uniform_list,
+    AnyElement, AnyWindowHandle, App, ClickEvent, Context, Entity, FocusHandle, Focusable,
+    FontWeight, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
+    ParentElement, Render, ScrollStrategy, SharedString, StatefulInteractiveElement, Styled,
+    Subscription, UniformListScrollHandle, Window, div, prelude::*, uniform_list,
 };
+use mkit::text_field::{InputChanged, TextField};
 use rss_core::models::{ArticleListItem, Feed, Filter};
 
 use crate::format;
 use crate::keys::{self, *};
 use crate::model::{AppModel, SelectionMoved};
+use crate::reader::Reader;
 use crate::theme;
+
+#[path = "workspace_commands.rs"]
+mod commands;
+use commands::{Dialog, MenuTarget, Popup};
 
 /// Design sizes (§6.2).
 const SIDEBAR: f32 = 232.;
@@ -67,11 +73,37 @@ const BADGES: [u32; 8] = [
     0xff6600, 0xe6e6e6, 0xac130d, 0xf2cf76, 0xe85c33, 0xe5127d, 0xff4e00, 0x7aa7d6,
 ];
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PaneMode {
+    Three,
+    Two,
+    Reader,
+}
+
+fn narrow(window: &Window) -> bool {
+    window.viewport_size().width < px(900.)
+}
+
 pub struct Workspace {
     model: Entity<AppModel>,
+    reader: Entity<Reader>,
+    window: AnyWindowHandle,
+    search_field: Entity<TextField>,
+    dialog: Option<Dialog>,
+    dialog_focus: FocusHandle,
+    next_dialog_id: u64,
+    popup: Option<Popup>,
+    #[cfg(target_os = "macos")]
+    dock_badge: Option<i64>,
     focus: FocusHandle,
     list: UniformListScrollHandle,
     sidebar_visible: bool,
+    narrow_reader: bool,
+    narrow_folders: bool,
+    pane_mode: PaneMode,
+    list_width: f32,
+    resizing_list: Option<(gpui::Pixels, f32)>,
+    _save_bounds: Option<gpui::Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -80,18 +112,77 @@ impl Workspace {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let list = UniformListScrollHandle::new();
+        let search_field = cx.new(|cx| TextField::new(cx).with_placeholder("Search articles"));
+        let search_focus = search_field.read(cx).focus_handle(cx);
         let subscriptions = vec![
-            cx.observe(&model, |_, _, cx| cx.notify()),
+            window.observe_window_appearance(|window, cx| {
+                let appearance = *cx.global::<theme::Appearance>();
+                if appearance.choice == blackbird::theme::Choice::System {
+                    appearance.apply(window.appearance(), cx);
+                }
+            }),
+            cx.subscribe(&search_field, |this, _, InputChanged(text), cx| {
+                this.update_model(cx, |m, cx| m.set_search(text.clone(), cx));
+            }),
+            cx.on_focus_in(&search_focus, window, |_, _, cx| cx.notify()),
+            cx.on_focus_out(&search_focus, window, |_, _, _, cx| cx.notify()),
+            cx.observe_window_bounds(window, |this, window, cx| {
+                let bounds = window.window_bounds();
+                let model = this.model.clone();
+                this._save_bounds = Some(cx.spawn(async move |_, cx| {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(250))
+                        .await;
+                    let save = model.update(cx, |m, _| {
+                        m.db(move |conn| crate::window_state::save(conn, bounds))
+                    });
+                    if let Err(error) = save.await {
+                        eprintln!("Could not save window bounds: {error}");
+                    }
+                }));
+            }),
+            cx.observe(&model, |this, model, cx| {
+                #[cfg(target_os = "macos")]
+                {
+                    let model = model.read(cx);
+                    let count = (model.settings.show_dock_badge && model.summary.total > 0)
+                        .then_some(model.summary.total);
+                    if this.dock_badge != count {
+                        this.dock_badge = count;
+                        set_dock_badge(count);
+                    }
+                }
+                #[cfg(not(target_os = "macos"))]
+                let _ = (this, model);
+                cx.notify();
+            }),
             cx.subscribe(&model, |this, _, moved: &SelectionMoved, cx| {
                 this.list.scroll_to_item(moved.0, ScrollStrategy::Nearest);
+                this.narrow_reader = true;
                 cx.notify();
             }),
         ];
+        let reader = cx.new(|cx| Reader::new(model.clone(), cx));
         Self {
             model,
+            reader,
+            window: window.window_handle(),
+            search_field,
+            dialog: None,
+            dialog_focus: cx.focus_handle(),
+            next_dialog_id: 0,
+            popup: None,
+            #[cfg(target_os = "macos")]
+            dock_badge: None,
             focus,
             list,
             sidebar_visible: true,
+            narrow_reader: false,
+            narrow_folders: false,
+            pane_mode: PaneMode::Three,
+            list_width: LIST,
+            resizing_list: None,
+            _save_bounds: None,
             _subscriptions: subscriptions,
         }
     }
@@ -114,10 +205,23 @@ impl Workspace {
             .read(cx)
             .article
             .as_ref()
-            .and_then(|a| a.url.clone());
+            .and_then(|a| a.web_url().map(str::to_owned));
         if let Some(url) = url {
             cx.open_url(&url);
         }
+    }
+
+    fn set_pane_mode(&mut self, mode: PaneMode, cx: &mut Context<Self>) {
+        self.pane_mode = mode;
+        self.sidebar_visible = mode == PaneMode::Three;
+        cx.notify();
+    }
+
+    fn max_list_width(&self, window: &Window) -> f32 {
+        let sidebar = self.sidebar_visible && self.pane_mode == PaneMode::Three;
+        let available = blackbird::scale::units(window.viewport_size().width)
+            - if sidebar { SIDEBAR } else { 0. };
+        (available - 320.).clamp(360., 760.)
     }
 
     /* ---------------- sidebar ---------------- */
@@ -198,8 +302,17 @@ impl Workspace {
                     .child(icon("folder", 16., p.text_muted).ml(px(-4.)))
                     .child(label(folder.name.clone()))
                     .child(count(folder.unread_count, true, p))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                            this.show_menu(MenuTarget::Folder(id), e.position, window, cx);
+                        }),
+                    )
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.narrow_reader = false;
+                        this.narrow_folders = false;
                         this.update_model(cx, |m, cx| m.set_filter(Filter::Folder { id }, cx));
+                        cx.notify();
                     }))
                     .into_any_element(),
             );
@@ -236,9 +349,18 @@ impl Workspace {
                     .gap(px(4.))
                     .pl(px(LIGHTS))
                     .child(
+                        icon_button("add-feed", "plus", p).on_click(
+                            cx.listener(|this, _, window, cx| this.add_dialog(window, cx)),
+                        ),
+                    )
+                    .child(
                         icon_button("hide-sidebar", "sidebar", p).on_click(cx.listener(
-                            |this, _: &ClickEvent, _, cx| {
-                                this.sidebar_visible = false;
+                            |this, _: &ClickEvent, window, cx| {
+                                if narrow(window) {
+                                    this.narrow_folders = false;
+                                } else {
+                                    this.sidebar_visible = false;
+                                }
                                 cx.notify();
                             },
                         )),
@@ -322,8 +444,17 @@ impl Workspace {
                 ))
             })
             .child(count(feed.unread_count, true, p))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                    this.show_menu(MenuTarget::Feed(id), e.position, window, cx);
+                }),
+            )
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.narrow_reader = false;
+                this.narrow_folders = false;
                 this.update_model(cx, |m, cx| m.set_filter(Filter::Feed { id }, cx));
+                cx.notify();
             }))
             .into_any_element()
     }
@@ -404,7 +535,13 @@ impl Workspace {
 
     /* ---------------- toolbar ---------------- */
 
-    fn toolbar(&self, p: Palette, m: &AppModel, cx: &Context<Self>) -> impl IntoElement + use<> {
+    fn toolbar(
+        &self,
+        p: Palette,
+        m: &AppModel,
+        narrow: bool,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
         let mut crumbs: Vec<AnyElement> = vec![crumb("home", "All feeds".into(), false, p)];
         let mut push = |glyph: &'static str, name: SharedString, last: bool| {
             crumbs.push(div().text_color(p.text_ghost).child("/").into_any_element());
@@ -440,17 +577,28 @@ impl Workspace {
             .px(px(10.))
             .border_b_1()
             .border_color(p.border_subtle)
-            .when(!self.sidebar_visible, |d| {
-                d.pl(px(LIGHTS.max(10.)))
-                    .child(
+            .when(narrow, |d| d.pl(px((LIGHTS - 44.).max(10.))))
+            .when(narrow && self.narrow_reader && m.selected.is_some(), |d| {
+                d.child(icon_button("back-to-list", "left", p).on_click(cx.listener(
+                    |this, _, window, cx| {
+                        this.narrow_reader = false;
+                        window.focus(&this.focus, cx);
+                        cx.notify();
+                    },
+                )))
+            })
+            .when(
+                !narrow && (!self.sidebar_visible || self.pane_mode != PaneMode::Three),
+                |d| {
+                    d.pl(px(LIGHTS.max(10.))).child(
                         icon_button("show-sidebar", "sidebar", p).on_click(cx.listener(
                             |this, _: &ClickEvent, _, cx| {
-                                this.sidebar_visible = true;
-                                cx.notify();
+                                this.set_pane_mode(PaneMode::Three, cx);
                             },
                         )),
                     )
-            })
+                },
+            )
             .child(
                 icon_button("up", "up", p)
                     .when(at_top, |d| d.text_color(p.text_ghost))
@@ -458,6 +606,22 @@ impl Workspace {
                         this.update_model(cx, |m, cx| m.go_up(cx));
                     })),
             )
+            .when(!narrow, |d| {
+                d.child(
+                    icon_button("history-back", "left", p)
+                        .when(!m.can_go_back(), |d| d.opacity(0.4))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.update_model(cx, |m, cx| m.go_back(cx))
+                        })),
+                )
+                .child(
+                    icon_button("history-forward", "right", p)
+                        .when(!m.can_go_forward(), |d| d.opacity(0.4))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.update_model(cx, |m, cx| m.go_forward(cx))
+                        })),
+                )
+            })
             .child(
                 div()
                     .flex()
@@ -472,7 +636,43 @@ impl Workspace {
                     .children(crumbs),
             )
             .child(div().flex_1())
-            .when(m.unread_only, |d| d.child(chip("unread only", p)))
+            .when(!narrow, |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .gap(px(2.))
+                        .rounded(px(p.radius_control))
+                        .bg(p.bg_control)
+                        .children(
+                            [
+                                (PaneMode::Three, "layout-three", "cols3", "Three panes"),
+                                (PaneMode::Two, "layout-two", "cols2", "List and reader"),
+                                (PaneMode::Reader, "layout-reader", "doc", "Reader only"),
+                            ]
+                            .into_iter()
+                            .map(|(mode, id, glyph, label)| {
+                                tip(
+                                    label,
+                                    icon_button(id, glyph, p)
+                                        .when(self.pane_mode == mode, |d| d.bg(p.bg_control_active))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.set_pane_mode(mode, cx);
+                                        })),
+                                )
+                            }),
+                        ),
+                )
+            })
+            .when(!narrow && m.unread_only, |d| {
+                d.child(chip("unread only", p))
+            })
+            .child(
+                div()
+                    .w(px(190.))
+                    .flex_none()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(self.search_field.clone()),
+            )
             .child(
                 div()
                     .id("refresh")
@@ -497,6 +697,89 @@ impl Workspace {
                         this.update_model(cx, |m, cx| m.refresh_all(cx));
                     })),
             )
+            .child(icon_button("workspace-menu", "more", p).on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, e: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.show_menu(MenuTarget::Workspace, e.position, window, cx);
+                }),
+            ))
+    }
+
+    fn narrow_rail(
+        &self,
+        p: Palette,
+        m: &AppModel,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        div()
+            .w(px(44.))
+            .h_full()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .items_center()
+            .pt(px(BAR + INSET))
+            .gap(px(5.))
+            .bg(p.bg_sidebar)
+            .child(tip(
+                "All feeds",
+                icon_button("rail-all", "inbox", p).on_click(cx.listener(|this, _, _, cx| {
+                    this.narrow_reader = false;
+                    this.narrow_folders = false;
+                    this.update_model(cx, |m, cx| m.set_view(Filter::All, false, cx));
+                    cx.notify();
+                })),
+            ))
+            .child(
+                div()
+                    .font_family(p.mono)
+                    .text_size(px(10.))
+                    .text_color(p.text_faint)
+                    .child(format::count(m.summary.total)),
+            )
+            .child(tip(
+                "Starred",
+                icon_button("rail-starred", "star", p).on_click(cx.listener(|this, _, _, cx| {
+                    this.narrow_reader = false;
+                    this.narrow_folders = false;
+                    this.update_model(cx, |m, cx| m.set_filter(Filter::Starred, cx));
+                    cx.notify();
+                })),
+            ))
+            .child(tip(
+                "Read later",
+                icon_button("rail-saved", "bookmark", p).on_click(cx.listener(|this, _, _, cx| {
+                    this.narrow_reader = false;
+                    this.narrow_folders = false;
+                    this.update_model(cx, |m, cx| m.set_filter(Filter::Saved, cx));
+                    cx.notify();
+                })),
+            ))
+            .child(tip(
+                "Feeds and folders",
+                icon_button("rail-folders", "folder", p).on_click(cx.listener(|this, _, _, cx| {
+                    this.narrow_folders = !this.narrow_folders;
+                    cx.notify();
+                })),
+            ))
+    }
+
+    fn divider(&self, p: Palette, width: f32, cx: &Context<Self>) -> impl IntoElement + use<> {
+        div()
+            .id("list-divider")
+            .w(px(4.))
+            .h_full()
+            .flex_none()
+            .cursor(gpui::CursorStyle::ResizeColumn)
+            .bg(p.border_subtle)
+            .hover(|d| d.bg(p.accent))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, e: &MouseDownEvent, _, _| {
+                    this.resizing_list = Some((e.position.x, width));
+                }),
+            )
     }
 
     /* ---------------- article table ---------------- */
@@ -505,6 +788,7 @@ impl Workspace {
         &self,
         p: Palette,
         m: &AppModel,
+        width: Option<f32>,
         window: &Window,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -534,6 +818,8 @@ impl Workspace {
                 .text_color(p.text_faint)
                 .child(if !m.loaded {
                     "Loading…"
+                } else if !m.search.trim().is_empty() {
+                    "No matching articles."
                 } else if m.unread_only {
                     "Nothing unread here."
                 } else {
@@ -555,6 +841,7 @@ impl Workspace {
                             article_row(ix, &row, selected, focused, now, p).on_click(cx.listener(
                                 move |this, _: &ClickEvent, window, cx| {
                                     window.focus(&this.focus, cx);
+                                    this.narrow_reader = true;
                                     this.update_model(cx, |m, cx| m.select(ix, cx));
                                 },
                             ))
@@ -569,113 +856,25 @@ impl Workspace {
         };
 
         div()
-            .w(px(LIST))
-            .flex_none()
+            .when_some(width, |d, w| d.w(px(w)).flex_none())
+            .when(width.is_none(), |d| d.flex_1())
             .h_full()
             .flex()
             .flex_col()
             .min_w_0()
-            .border_r_1()
-            .border_color(p.border_subtle)
             .child(header)
             .child(body)
     }
 
-    /* ---------------- reader (the full one is G3) ---------------- */
-
-    fn reader(&self, p: Palette, m: &AppModel) -> impl IntoElement + use<> {
-        let now = format::now();
-        let content: AnyElement = match &m.article {
-            None => div()
-                .pt(px(120.))
-                .flex()
-                .justify_center()
-                .text_color(p.text_faint)
-                .child(if m.rows.is_empty() {
-                    ""
-                } else {
-                    "Press j to open the first article."
-                })
-                .into_any_element(),
-            Some(a) => {
-                let path = match &a.folder_name {
-                    Some(folder) => format!("{folder} / {}", a.feed_title),
-                    None => a.feed_title.clone(),
-                };
-                let when = format::relative(a.published_at, now);
-                let meta = match &a.author {
-                    Some(author) if !author.trim().is_empty() => format!("{author} · {when} ago"),
-                    _ => format!("{when} ago"),
-                };
-                let flags = [
-                    (a.is_starred, "★ starred", p.status_warn),
-                    (a.is_saved, "↓ saved", p.rate_up),
-                ];
-                div()
-                    .max_w(px(700.))
-                    .w_full()
-                    .mx_auto()
-                    .px(px(48.))
-                    .pt(px(36.))
-                    .pb(px(80.))
-                    .child(
-                        div()
-                            .font_family(p.mono)
-                            .text_size(px(11.5))
-                            .text_color(p.text_faint)
-                            .child(path),
-                    )
-                    .child(
-                        div()
-                            .mt(px(12.))
-                            .mb(px(10.))
-                            .text_size(px(26.))
-                            .line_height(px(32.5))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(p.text_primary)
-                            .child(a.title.clone()),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .gap(px(12.))
-                            .font_family(p.mono)
-                            .text_size(px(12.))
-                            .text_color(p.text_muted)
-                            .child(meta)
-                            .children(
-                                flags
-                                    .into_iter()
-                                    .filter(|f| f.0)
-                                    .map(|(_, text, colour)| div().text_color(colour).child(text)),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .mt(px(28.))
-                            .text_size(px(15.))
-                            .line_height(px(25.5))
-                            .text_color(p.text_faint)
-                            .child(
-                                "The reader arrives in G3. Press o to open the original in \
-                                 your browser.",
-                            ),
-                    )
-                    .into_any_element()
-            }
-        };
-        div()
-            .id("reader")
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .overflow_y_scroll()
-            .child(content)
-    }
-
     /* ---------------- status bar ---------------- */
 
-    fn status_bar(&self, p: Palette, m: &AppModel) -> impl IntoElement + use<> {
+    fn status_bar(
+        &self,
+        p: Palette,
+        m: &AppModel,
+        inserting: bool,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
         let place: Vec<(String, bool)> = match m.filter {
             Filter::All if m.unread_only => vec![("Unread".into(), true)],
             Filter::All => vec![("All feeds".into(), true)],
@@ -733,9 +932,13 @@ impl Workspace {
                     .px(px(7.))
                     .py(px(1.))
                     .rounded(px(p.radius_chip))
-                    .bg(p.accent_tint)
-                    .text_color(p.accent_text)
-                    .child("NORMAL"),
+                    .bg(if inserting {
+                        p.bg_control_active
+                    } else {
+                        p.accent_tint
+                    })
+                    .text_color(if inserting { p.rate_up } else { p.accent_text })
+                    .child(if inserting { "INSERT" } else { "NORMAL" }),
             )
             .child(
                 div()
@@ -756,6 +959,22 @@ impl Workspace {
                         ]
                     })),
             )
+            .when_some(m.message.clone().filter(|_| m.error.is_none()), |d, msg| {
+                d.child(div().min_w_0().overflow_hidden().text_ellipsis().child(msg))
+            })
+            .when(m.can_undo_mark(), |d| {
+                d.child(
+                    div()
+                        .id("undo-mark-scope")
+                        .px(px(5.))
+                        .text_color(p.accent_text)
+                        .cursor_pointer()
+                        .child("Undo")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.update_model(cx, |m, cx| m.undo_mark(cx))
+                        })),
+                )
+            })
             .when_some(m.error.clone(), |d, error| {
                 d.child(
                     div()
@@ -792,21 +1011,120 @@ impl Render for Workspace {
         let p = blackbird::theme::palette(cx);
         let model = self.model.clone();
         let m = model.read(cx);
-        let sidebar = self.sidebar_visible.then(|| self.sidebar(p, m, cx));
-        let toolbar = self.toolbar(p, m, cx);
-        let table = self.table(p, m, window, cx);
-        let reader = self.reader(p, m);
-        let status = self.status_bar(p, m);
+        let compact = narrow(window);
+        let desktop_sidebar = !compact && self.sidebar_visible && self.pane_mode == PaneMode::Three;
+        let sidebar = if compact {
+            Some(self.narrow_rail(p, m, cx).into_any_element())
+        } else {
+            desktop_sidebar.then(|| self.sidebar(p, m, cx).into_any_element())
+        };
+        let has_sidebar = sidebar.is_some();
+        let show_reader = !compact || (self.narrow_reader && m.selected.is_some());
+        let show_table = if compact {
+            !show_reader
+        } else {
+            self.pane_mode != PaneMode::Reader
+        };
+        let split = show_table && show_reader;
+        let toolbar = self.toolbar(p, m, compact, cx);
+        let width = self.list_width.clamp(360., self.max_list_width(window));
+        let table = show_table.then(|| self.table(p, m, split.then_some(width), window, cx));
+        let reader = show_reader.then(|| self.reader.clone());
+        let divider = split.then(|| self.divider(p, width, cx));
+        let drawer = (compact && self.narrow_folders).then(|| {
+            div()
+                .id("folder-drawer")
+                .absolute()
+                .inset_0()
+                .left(px(44.))
+                .top(px(BAR + INSET))
+                .bg(gpui::rgba(0x00000070))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.narrow_folders = false;
+                        cx.notify();
+                    }),
+                )
+                .child(
+                    div()
+                        .h_full()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .child(self.sidebar(p, m, cx)),
+                )
+        });
+        let inserting = self
+            .search_field
+            .read(cx)
+            .focus_handle(cx)
+            .is_focused(window);
+        let status = self.status_bar(p, m, inserting, cx);
+        self.focus_dialog_selection(window, cx);
+        let dialog = self.dialog_element(p, window, cx);
+        let popup = self.popup.as_mut().map(|popup| {
+            if std::mem::take(&mut popup.focus_on_render) {
+                let menu = popup.view.downgrade();
+                window.defer(cx, move |window, cx| {
+                    if let Some(menu) = menu.upgrade() {
+                        let focus = menu.read(cx).focus_handle(cx);
+                        window.focus(&focus, cx);
+                    }
+                });
+            }
+            popup.view.clone()
+        });
+        let context = if self.dialog.is_some() || self.popup.is_some() {
+            keys::DIALOG_CONTEXT
+        } else if inserting {
+            keys::INPUT_CONTEXT
+        } else {
+            keys::CONTEXT
+        };
 
         let root = div()
             .id("workspace")
-            .key_context(keys::CONTEXT)
+            .key_context(context)
             .track_focus(&self.focus)
+            .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
+                if let Some((x, width)) = this.resizing_list {
+                    if e.pressed_button == Some(MouseButton::Left) {
+                        this.list_width =
+                            (width + blackbird::scale::units(e.position.x - x)).clamp(360., 760.);
+                        cx.notify();
+                    } else {
+                        this.resizing_list = None;
+                    }
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, _| this.resizing_list = None),
+            )
             .on_action(cx.listener(|this, _: &SelectNext, _, cx| {
                 this.update_model(cx, |m, cx| m.move_by(1, cx))
             }))
             .on_action(cx.listener(|this, _: &SelectPrevious, _, cx| {
                 this.update_model(cx, |m, cx| m.move_by(-1, cx))
+            }))
+            .on_action(cx.listener(|this, _: &OpenSelection, _, cx| {
+                this.narrow_reader = true;
+                this.update_model(cx, |m, cx| m.select(m.selected.unwrap_or(0), cx));
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &ScopeBack, _, cx| {
+                this.update_model(cx, |m, cx| m.go_back(cx));
+            }))
+            .on_action(cx.listener(|this, _: &ScopeForward, _, cx| {
+                this.update_model(cx, |m, cx| m.go_forward(cx));
+            }))
+            .on_action(cx.listener(|this, _: &ChooseScope, window, cx| {
+                this.scope_dialog(window, cx);
+            }))
+            .on_action(cx.listener(|_: &mut Self, _: &FocusNext, window, cx| {
+                window.focus_next(cx);
+            }))
+            .on_action(cx.listener(|_: &mut Self, _: &FocusPrevious, window, cx| {
+                window.focus_prev(cx);
             }))
             .on_action(cx.listener(|this, _: &SelectFirst, _, cx| {
                 this.update_model(cx, |m, cx| m.select_first(cx))
@@ -833,9 +1151,57 @@ impl Render for Workspace {
                 cx.listener(|this, _: &GoUp, _, cx| this.update_model(cx, |m, cx| m.go_up(cx))),
             )
             .on_action(cx.listener(|this, _: &OpenOriginal, _, cx| this.open_original(cx)))
-            .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| {
-                this.sidebar_visible = !this.sidebar_visible;
-                cx.notify();
+            .on_action(cx.listener(|this, _: &Search, window, cx| this.focus_search(window, cx)))
+            .on_action(
+                cx.listener(|this, _: &FinishSearch, window, cx| window.focus(&this.focus, cx)),
+            )
+            .on_action(cx.listener(|this, _: &Dismiss, window, cx| this.dismiss(window, cx)))
+            .on_action(cx.listener(|this, _: &ShowWorkspaceMenu, window, cx| {
+                this.show_toolbar_menu(MenuTarget::Workspace, window, cx);
+            }))
+            .on_action(
+                cx.listener(|this, _: &ShowScopeMenu, window, cx| this.show_scope_menu(window, cx)),
+            )
+            .on_action(cx.listener(|this, _: &AddFeed, window, cx| this.add_dialog(window, cx)))
+            .on_action(
+                cx.listener(|this, _: &ShowSettings, window, cx| this.settings_dialog(window, cx)),
+            )
+            .on_action(cx.listener(|this, _: &ShowHelp, window, cx| this.help_dialog(window, cx)))
+            .on_action(cx.listener(|this, _: &ImportOpml, _, cx| this.import_opml(cx)))
+            .on_action(cx.listener(|this, _: &ExportOpml, _, cx| this.export_opml(cx)))
+            .on_action(
+                cx.listener(|this, _: &SubmitDialog, window, cx| this.submit_dialog(window, cx)),
+            )
+            .on_action(cx.listener(|this, _: &UndoMarkRead, _, cx| {
+                this.update_model(cx, |m, cx| m.undo_mark(cx));
+            }))
+            .on_action(cx.listener(|this, _: &MarkScopeRead, _, cx| {
+                this.mark_scope(this.model.read(cx).filter, cx)
+            }))
+            .on_action(cx.listener(|this, _: &CopyLink, _, cx| {
+                this.reader.update(cx, |reader, cx| reader.copy_link(cx))
+            }))
+            .on_action(cx.listener(|this, _: &CopyArticleText, _, cx| {
+                this.reader.update(cx, |reader, cx| reader.copy_text(cx))
+            }))
+            .on_action(cx.listener(|this, _: &PageReaderDown, _, cx| {
+                this.reader.update(cx, |reader, cx| reader.page(-1., cx))
+            }))
+            .on_action(cx.listener(|this, _: &PageReaderUp, _, cx| {
+                this.reader.update(cx, |reader, cx| reader.page(1., cx))
+            }))
+            .on_action(cx.listener(|this, _: &ToggleSidebar, window, cx| {
+                if narrow(window) {
+                    this.narrow_folders = !this.narrow_folders;
+                    cx.notify();
+                } else {
+                    let mode = if this.sidebar_visible {
+                        PaneMode::Two
+                    } else {
+                        PaneMode::Three
+                    };
+                    this.set_pane_mode(mode, cx);
+                }
             }))
             .relative()
             .size_full()
@@ -851,7 +1217,7 @@ impl Render for Workspace {
                     .flex_1()
                     .min_w_0()
                     .m(px(MARGIN))
-                    .when(self.sidebar_visible, |d| d.ml_0())
+                    .when(has_sidebar, |d| d.ml_0())
                     .flex()
                     .flex_col()
                     .overflow_hidden()
@@ -861,9 +1227,20 @@ impl Render for Workspace {
                     .rounded(px(p.radius_panel))
                     .shadow(vec![blackbird::theme::box_shadow(p.shadow_window)])
                     .child(toolbar)
-                    .child(div().flex_1().min_h_0().flex().child(table).child(reader))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .flex()
+                            .children(table)
+                            .children(divider)
+                            .children(reader),
+                    )
                     .child(status),
             )
+            .children(drawer)
+            .children(dialog)
+            .children(popup)
             .when(
                 self.sidebar_visible && STAND_INS.load(std::sync::atomic::Ordering::Relaxed),
                 |d| d.child(stand_ins()),
@@ -1150,4 +1527,17 @@ fn article_row(
                     .child(format::relative(row.published_at, now)),
             ),
     )
+}
+
+#[cfg(target_os = "macos")]
+fn set_dock_badge(count: Option<i64>) {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::NSApplication;
+    use objc2_foundation::NSString;
+
+    if let Some(main_thread) = MainThreadMarker::new() {
+        let app = NSApplication::sharedApplication(main_thread);
+        let label = count.map(|count| NSString::from_str(&count.to_string()));
+        app.dockTile().setBadgeLabel(label.as_deref());
+    }
 }

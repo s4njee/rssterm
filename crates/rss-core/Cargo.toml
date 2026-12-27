@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "rssterm's headless core: the SQLite store, feed sync, OPML and settings"
 authors = ["Sanjee Yogeswaran"]
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.89"
 license = "MIT"
 publish = false
 
@@ -12,13 +12,16 @@ publish = false
 ammonia.workspace = true
 async-channel.workspace = true
 chrono.workspace = true
+dom_smoothie = "0.20.0"
+encoding_rs = "0.8"
 feed-rs.workspace = true
 quick-xml.workspace = true
 reqwest.workspace = true
+robotstxt = "0.3"
 rusqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["net"] }
 url.workspace = true
